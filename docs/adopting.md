@@ -11,7 +11,7 @@ once, in `annotations/_defaults.json`:
 ```
 
 `..` resolves against the defaults file, so it names the library's root. There
-is no `version`: each annotation means the commit that holds it. Annotations
+is no `version`: the annotations change with the library's sources. Annotations
 kept in another repository name the library by its URL and a commit instead.
 
 TauCeti tags `IsNormalScheme` with `@[stacks 033I]`, which becomes:
