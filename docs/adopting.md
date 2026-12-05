@@ -4,12 +4,15 @@ A library that already cites the literature, in docstrings or in attributes
 such as Mathlib's `@[stacks]`, can turn each citation into one annotation.
 
 Make a folder for the annotations, such as `annotations/`, and name the library
-and its version once, in `annotations/_defaults.json`:
+once, in `annotations/_defaults.json`:
 
 ```json
-{ "object": { "type": "lean", "uri": "https://github.com/TauCetiProject/TauCeti",
-              "version": "37f5e9dce5ac83d2825198ac72d7f5d64eb26c85" } }
+{ "object": { "type": "lean", "uri": ".." } }
 ```
+
+`..` resolves against the defaults file, so it names the library's root. There
+is no `version`: each annotation means the commit that holds it. Annotations
+kept in another repository name the library by its URL and a commit instead.
 
 TauCeti tags `IsNormalScheme` with `@[stacks 033I]`, which becomes:
 
