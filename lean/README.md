@@ -36,6 +36,7 @@ no address of their own. The exporter builds with the project's Mathlib and Lean
 
 ## Tests
 
-`test/run.sh` runs the exporter on the modules of `test`. The `lean` workflow runs it, exports the
-citations of the Mathlib commit in `lake-manifest.json`, and checks them with
-`literature-links validate`.
+`test/run.sh` runs the exporter on the modules of `test`. `test/downstream.sh` makes the project
+of `test/downstream` require the package from git, as above, and exports its citations. The `lean`
+workflow runs both, exports the citations of the Mathlib commit in `lake-manifest.json`, and
+checks them with `literature-links validate`.

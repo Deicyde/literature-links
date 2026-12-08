@@ -43,3 +43,25 @@ jobs:
         with:
           name: mathlib-citations
           path: lean/citations.jsonl
+
+  downstream:
+    name: a project that requires the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install .
+      # Installs the toolchain of lean/lean-toolchain, and builds nothing.
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Require the package from this checkout and export a project's citations
+        run: lean/test/downstream.sh
+      - name: Check the annotations it must give
+        run: literature-links validate lean/test/downstream/expected.jsonl
