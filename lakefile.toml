@@ -10,3 +10,4 @@ rev = "bae5e3305f144d54ac10d82db138a2078dd22e2f"
 [[lean_exe]]
 name = "export_citations"
 root = "LiteratureLinks.ExportCitations"
+srcDir = "lean"

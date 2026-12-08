@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tests of `export_citations` on the modules of this folder, whose `docs` has their BibTeX file.
-# Run from anywhere in the package: test/run.sh
+# Run from anywhere in the repository: lean/test/run.sh
 set -eu
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ -z "${LEAN_PATH:-}" ]; then
-  cd "$root" && lake build -q export_citations && exec lake env "$root/test/run.sh" "$@"
+  cd "$root" && lake build -q export_citations && exec lake env "$root/lean/test/run.sh" "$@"
 fi
 lean=${LEAN:-lean}
 exe=$root/.lake/build/bin/export_citations
@@ -20,7 +20,7 @@ run() {
 }
 fail() { echo "FAILED: $1"; cat "$tmp/log"; exit 1; }
 
-cd "$root/test"
+cd "$root/lean/test"
 # the build checks the keys of the roles against `docs/references.bib` of this folder, and has
 # nothing to say
 for module in Fixture FixtureBrackets FixtureMarkdown; do
@@ -67,4 +67,4 @@ bibStops 'the entry `testZbl` has no `url`, `doi`, `zbl`, `mrnumber` or arXiv `e
 bibStops 'the field `zbl` of the entry `testZbl` is malformed: `940.14012`' 's/0000.00000/940.14012/'
 bibStops 'the key `testDoi` is given twice' 's/testZbl,/testDoi,/'
 bibStops 'the field `eprint` of the entry `testArxiv` is malformed: `2101.1`' 's/2101.00001v2/2101.1/'
-echo "test/run.sh: all tests pass"
+echo "lean/test/run.sh: all tests pass"

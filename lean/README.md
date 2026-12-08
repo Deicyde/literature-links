@@ -13,14 +13,13 @@ It is the script of [mathlib4#47111](https://github.com/leanprover-community/mat
 
 ## Use
 
-Add the package to the project's `lakefile.toml`:
+Add this repository to the project's `lakefile.toml`:
 
 ```toml
 [[require]]
 name = "literature-links"
 git = "https://github.com/mathlib-initiative/literature-links"
 rev = "main"
-subDir = "lean"
 ```
 
 Run `lake update literature-links` once. Then, from the project's root, after `lake build`:
@@ -38,5 +37,5 @@ no address of their own. The exporter builds with the project's Mathlib and Lean
 
 `test/run.sh` runs the exporter on the modules of `test`. `test/downstream.sh` makes the project
 of `test/downstream` require the package from git, as above, and exports its citations. The `lean`
-workflow runs both, exports the citations of the Mathlib commit in `lake-manifest.json`, and
-checks them with `literature-links validate`.
+workflow runs both, exports the citations of the Mathlib commit in the repository's
+`lake-manifest.json`, and checks them with `literature-links validate`.

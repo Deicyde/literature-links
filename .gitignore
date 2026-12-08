@@ -8,4 +8,4 @@ _site/
 .venv/
 .DS_Store
 .lake/
-lean/citations.jsonl
+/citations.jsonl
