@@ -1,0 +1,45 @@
+name: lean
+
+on:
+  push:
+    branches: [main]
+    paths: ['lean/**', '.github/workflows/lean.yml']
+  pull_request:
+    paths: ['lean/**', '.github/workflows/lean.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: export_citations on Mathlib
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install .
+      # Installs the toolchain of lean/lean-toolchain, fetches Mathlib's build and builds the exporter.
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          use-github-cache: false
+      - name: Run the exporter's tests
+        run: lean/test/run.sh
+      - name: Export Mathlib's citations
+        working-directory: lean
+        run: |
+          lake exe export_citations \
+            --repo https://github.com/leanprover-community/mathlib4 \
+            --commit "$(git -C .lake/packages/mathlib rev-parse HEAD)" \
+            --bib .lake/packages/mathlib/docs/references.bib \
+            --bibliography https://leanprover-community.github.io/mathlib4_docs/references.html \
+            Mathlib
+      - name: Check the annotations
+        run: literature-links validate lean/citations.jsonl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mathlib-citations
+          path: lean/citations.jsonl

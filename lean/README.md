@@ -1,0 +1,41 @@
+# export_citations
+
+`lake exe export_citations` writes the citations of a Lean project that depends on Mathlib as
+Literature Links annotations, one per line:
+
+- each citation of an entry of `docs/references.bib` in a docstring, written `[text][key]`,
+  `[key]` or, in a Verso docstring, `{cite "key"}[text]`;
+- each cross-reference tag, such as `@[stacks 05GG]`.
+
+A citation written `[Author, *Title* (location)][key]` also gives its location.
+`LiteratureLinks/ExportCitations.lean` describes the annotations and says when the export stops.
+It is the script of [mathlib4#47111](https://github.com/leanprover-community/mathlib4/pull/47111).
+
+## Use
+
+Add the package to the project's `lakefile.toml`:
+
+```toml
+[[require]]
+name = "literature-links"
+git = "https://github.com/mathlib-initiative/literature-links"
+rev = "main"
+subDir = "lean"
+```
+
+Run `lake update literature-links` once. Then, from the project's root, after `lake build`:
+
+```sh
+lake exe export_citations --repo https://github.com/OWNER/PROJECT \
+  --commit "$(git rev-parse HEAD)" PROJECT
+literature-links validate citations.jsonl
+```
+
+`--bibliography URL` gives the address of the project's bibliography page, for entries that have
+no address of their own. The exporter builds with the project's Mathlib and Lean.
+
+## Tests
+
+`test/run.sh` runs the exporter on the modules of `test`. The `lean` workflow runs it, exports the
+citations of the Mathlib commit in `lake-manifest.json`, and checks them with
+`literature-links validate`.

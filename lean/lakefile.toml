@@ -1,0 +1,12 @@
+name = "literature-links"
+defaultTargets = ["export_citations"]
+allowNonModules = true
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "bae5e3305f144d54ac10d82db138a2078dd22e2f"
+
+[[lean_exe]]
+name = "export_citations"
+root = "LiteratureLinks.ExportCitations"

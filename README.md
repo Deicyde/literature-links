@@ -65,6 +65,7 @@ python -m pip install "git+https://github.com/mathlib-initiative/literature-link
 
 - [Annotation Format Map](https://mathlib-initiative.github.io/literature-links/) and [sample files](examples/companion/)
 - [Format specification](docs/spec.md) and [JSON Schema](schema/companion.schema.json)
+- [`export_citations`](lean/README.md), which exports the citations of a Lean project that depends on Mathlib
 - [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
 
 Within 1.x, valid annotations stay valid and the public Python API keeps its

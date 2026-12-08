@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `lean/` is a Lake package with `export_citations`, which writes the citations
+  of a Lean project that depends on Mathlib as annotations: the bibliography
+  citations in its docstrings and its cross-reference tags. The `lean` workflow
+  runs it on Mathlib and checks the result.
 - The specification moved from `docs/companion.md` to `docs/spec.md`. The old
   path now only links to the new one.
 - A `latex` or `lean` location may give `bytes`, `[start, end]`, which selects
