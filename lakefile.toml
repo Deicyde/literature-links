@@ -2,10 +2,14 @@ name = "literature-links"
 defaultTargets = ["export_citations"]
 allowNonModules = true
 
+# A project that requires this package builds the exporter with its own Mathlib and Lean. There is
+# no `lake-manifest.json` here, so that the project keeps the packages of its own Mathlib, and
+# `lean-toolchain` has the oldest Lean that the exporter is tested with, so that Lake does not
+# change the project's. This is Mathlib's `v4.36.0`.
 [[require]]
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
-rev = "bae5e3305f144d54ac10d82db138a2078dd22e2f"
+rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 
 [[lean_exe]]
 name = "export_citations"

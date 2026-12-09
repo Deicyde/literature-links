@@ -32,18 +32,20 @@ declaration.
 
 A citation is one of the following.
 
-* A citation of an entry `key` of the BibTeX file `--bib` (default `docs/references.bib`) in a
-  docstring: brackets `[text][key]` or `[key]`, which doc-gen4 links to the bibliography, or, in a
-  Verso docstring, a role `{cite "key"}[text]`. The subject of its annotation is the work: the
-  entry as a CSL-JSON `citation`, at the entry's `url` or else the address of its DOI, arXiv
-  identifier, zbMATH number or MathSciNet number. An entry that has none of these is at its item
-  of the bibliography page `--bibliography`. The object is the declaration, or the module when
-  the citation is in a module docstring. The annotation's `id` is `key`.
+* A citation of an entry `key` of the BibTeX file `--bib` (default `docs/references.bib`, which a
+  project may lack) in a docstring: brackets `[text][key]` or `[key]`, which doc-gen4 links to the
+  bibliography, or, in a Verso docstring, a role `{cite "key"}[text]`. The subject of its
+  annotation is the work: the entry as a CSL-JSON `citation`, at the entry's `url` or else the
+  address of its DOI, arXiv identifier, zbMATH number or MathSciNet number. An entry that has none
+  of these is at its item of the bibliography page `--bibliography`. The object is the
+  declaration, or the module when the citation is in a module docstring. The annotation's `id` is
+  `key`.
 
   The text may give a location in the work, in the format of `docs/references.bib`,
   `Author, *Title* (location)`: the location is what the parentheses that end the text hold, when
-  they follow the title in italics. The subject then has the location as its `title`, and the
-  `id` is `key:location`. No location is read from a text in another form.
+  they follow the title in italics, `*Title*` or, in brackets, `_Title_`, and do not hold a year.
+  The subject then has the location as its `title`, and the `id` is `key:location`. No location
+  is read from a text in another form.
 * A cross-reference tag such as `@[stacks 05GG "(1)"]`. The subject of its annotation is the entry
   of the database, with the tag under the database's short name in `identifiers`, the object is
   the declaration, and the tag's comment is the `note`.
@@ -52,11 +54,13 @@ Every Lean end is pinned to `COMMIT` of the repository `URL`.
 
 Brackets cite only when they hold a key of the BibTeX file, and the build only warns about a role
 whose `key` the file lacks. The export stops on such a role, writing nothing, and also on a cited
-entry that has a malformed identifier, or no address when no `--bibliography` is given, and on a
-docstring that has the text of a role and is not a Verso docstring, where the role is not read.
+entry that has a malformed identifier, or no address when no `--bibliography` is given, on a
+docstring that has the text of a role outside code and is not a Verso docstring, where the role
+is not read,
+and on a `--bib` file that does not exist.
 
-The CSL-JSON fields are the BibTeX ones without their braces: LaTeX in them, such as the accent in
-`Soboci\'nski`, is kept as it is written.
+The CSL-JSON fields are the BibTeX ones without the braces that only group, as in `{DOI}`: LaTeX
+in them, such as the accents in `Soboci\'nski` and `Erd{\H{o}}s`, is kept as it is written.
 -/
 
 open Lean
@@ -87,43 +91,64 @@ partial def delimited (close : Char) (depth : Nat := 0) (acc : String := "") : P
   delimited close (if c == '{' then depth + 1 else if c == '}' then depth - 1 else depth)
     (acc.push c)
 
-/-- A field's value: braced, quoted or bare pieces, such as a number or `jan`, joined by `#`. -/
-partial def value : Parser String := do
+/-- Whether `c` may be in the name of a field or of a `@string`. -/
+def nameChar (c : Char) : Bool := c.isAlphanum || "-_.:+".contains c
+
+/-- A field's value: braced, quoted or bare pieces, joined by `#`. A bare piece is a number or a
+name. The name of one of `strings`, the `@string`s read so far by their names in lowercase, stands
+for its text, and another name, such as `jan`, for itself. -/
+partial def value (strings : Std.HashMap String String) : Parser String := do
   let piece ← match ← peek? with
     | some '{' => skip *> delimited '}'
     | some '"' => skip *> delimited '"'
-    | _ => many1Chars (satisfy Char.isAlphanum)
+    | _ => (fun name => strings.getD name.toLower name) <$> many1Chars (satisfy nameChar)
   ws
-  if (← peek?) == some '#' then skip; ws; return piece ++ (← value) else return piece
+  if (← peek?) == some '#' then skip; ws; return piece ++ (← value strings) else return piece
 
-/-- One `type{key, field = value, …}` after its `@`; `none` for a `@comment`, or for an `@` that no
-entry type follows, which is text between entries. -/
-def entry : Parser (Option BibEntry) := do
+/-- What follows an `@`, where `strings` has the `@string`s read so far: an entry
+`type{key, field = value, …}`, or `string{name = value}`, which gives `strings` with one more.
+There is no entry in a `@comment` or a `@preamble`, or after an `@` that no entry type follows,
+which is text between entries. -/
+def entry (strings : Std.HashMap String String) :
+    Parser (Option BibEntry × Std.HashMap String String) := do
   let type := (← manyChars asciiLetter).toLower
-  if type.isEmpty then return none
-  ws; skipChar '{'
-  if type == "comment" then discard <| delimited '}'; return none
-  if type == "string" || type == "preamble" then fail s!"`@{type}` is not supported"
+  if type.isEmpty then return (none, strings)
+  ws; skipChar '{' <|> fail s!"`\{` is expected after `@{type}`"
+  if type == "comment" || type == "preamble" then
+    discard <| delimited '}'
+    return (none, strings)
+  if type == "string" then
+    let name ← ws *> many1Chars (satisfy nameChar)
+    ws; skipChar '='; ws
+    let text ← value strings
+    skipChar '}'
+    return (none, strings.insert name.toLower text)
   let key ← ws *> many1Chars (satisfy fun c => !c.isWhitespace && !",{}".contains c)
-  ws; skipChar ','
+  ws
+  if (← peek?) == some '}' then skip; return (some { type, key, fields := #[] }, strings)
+  skipChar ',' <|> fail s!"`,` or `}` is expected after the key `{key}`"
   let mut fields := #[]
   repeat
     ws
     if (← peek?) == some '}' then skip; break
-    let name ← many1Chars (satisfy fun c => c.isAlphanum || "-_.:+".contains c)
+    let name ← many1Chars (satisfy nameChar) <|>
+      fail s!"a field or `}` is expected in the entry `{key}`"
     ws; skipChar '='; ws
-    fields := fields.push (name.toLower, ← value)
+    fields := fields.push (name.toLower, ← value strings)
     if (← peek?) == some ',' then skip
-  return some { type, key, fields }
+  return (some { type, key, fields }, strings)
 
 /-- Every entry of a BibTeX file. As in BibTeX, the text between entries is ignored. -/
 def file : Parser (Array BibEntry) := do
   let mut entries := #[]
+  let mut strings : Std.HashMap String String := {}
   repeat
     discard <| manyChars (satisfy (· != '@'))
     if (← peek?).isNone then break
     skip
-    if let some e ← entry then
+    let (entry?, defined) ← entry strings
+    strings := defined
+    if let some e := entry? then
       if entries.any (·.key == e.key) then fail s!"the key `{e.key}` is given twice"
       entries := entries.push e
   return entries
@@ -142,6 +167,22 @@ def readBib (path : System.FilePath) : IO (Array BibEntry) := do
 def squash (s : String) : String :=
   " ".intercalate ((s.splitToList Char.isWhitespace).filter (!·.isEmpty))
 
+/-- The value of the field `name` of the entry, with its whitespace squashed, when it has one that
+is not empty. -/
+def BibEntry.text? (e : BibEntry) (name : String) : Option String :=
+  ((e.field? name).map squash).filter (!·.isEmpty)
+
+/-- `s`, a web address or a DOI, without what LaTeX needs around it: `\url{…}`, and the `\` of
+`\_`, `\%`, `\#` and `\&`. -/
+def untex (s : String) : String :=
+  let s := if s.startsWith "\\url{" && s.endsWith "}" then
+    String.ofList ((s.toList.drop 5).dropLast) else s
+  ["_", "%", "#", "&"].foldl (fun s c => s.replace ("\\" ++ c) c) s
+
+/-- Whether `l` has a character that a web address or a DOI does not have as LaTeX leaves it:
+whitespace, `\`, `{` or `}`. -/
+def hasTex (l : List Char) : Bool := l.any fun c => c.isWhitespace || "\\{}".contains c
+
 /-- Whether `l` is nonempty and made of digits. -/
 def allDigits (l : List Char) : Bool := !l.isEmpty && l.all Char.isDigit
 
@@ -152,16 +193,18 @@ def dropVersion (l : List Char) : List Char :=
   | 'v' :: rest => if digits.isEmpty then l else rest.reverse
   | _ => l
 
-/-- The fields that identify an entry in a catalogue, each with a test of its value: a DOI, a
-zbMATH number such as `0940.14012`, a MathSciNet number, and an arXiv identifier, `YYMM.NNNN`,
-`YYMM.NNNNN` or `archive/YYMMNNN`, with or without a version. -/
+/-- The fields that say where an entry is, each with a test of its value: a web address, a DOI, a
+zbMATH number such as `0940.14012`, or the eight digits that zbMATH gives a new work, a MathSciNet
+number, and an arXiv identifier, `YYMM.NNNN`, `YYMM.NNNNN` or `archive/YYMMNNN`, with or without
+a version. -/
 def identifierFields : List (String × (List Char → Bool)) := [
+  ("url", fun l => !hasTex l),
   ("doi", fun l =>
     let registrant := (l.drop 3).takeWhile fun c => c != '/'
     l.take 3 == "10.".toList && 4 ≤ registrant.length && registrant.all (fun c => c.isDigit ||
-      c == '.') && l.contains '/' && l.getLast? != some '/' && !l.any Char.isWhitespace),
-  ("zbl", fun l => l.length == 10 && allDigits (l.take 4) && l[4]? == some '.' &&
-    allDigits (l.drop 5)),
+      c == '.') && l.contains '/' && l.getLast? != some '/' && !hasTex l),
+  ("zbl", fun l => (l.length == 10 && allDigits (l.take 4) && l[4]? == some '.' &&
+    allDigits (l.drop 5)) || (l.length == 8 && allDigits l)),
   ("mrnumber", allDigits),
   ("eprint", fun l =>
     let l := dropVersion l
@@ -171,23 +214,30 @@ def identifierFields : List (String × (List Char → Bool)) := [
       (l.head?.any Char.isAlpha && number.length == 7 && allDigits number))]
 
 /-- The identifiers of the entry, `(field, value)` for each of `identifierFields` that it has, or
-an error naming one that is malformed. A DOI is given without a resolver address, a zbMATH number
-without `Zbl`, a MathSciNet number without `MR` and an arXiv identifier without `arXiv:`, and
-with its archive when that is in `primaryclass`. An `eprint` is read when its `archiveprefix` is
+an error naming one that is malformed. A web address and a DOI are given without the LaTeX around
+them, a DOI without a resolver address, a zbMATH number
+without `Zbl`, a MathSciNet number without `MR` and without the number of its review, as in
+`1066460 (91e:17028)`, and an arXiv identifier without `arXiv:`, and with its archive when that is
+in `primaryclass`. An `eprint` is read when its `archiveprefix` is
 `arXiv`, or when the entry has no `archiveprefix` and the `eprint` is an arXiv identifier. -/
 def BibEntry.identifiers (e : BibEntry) : Except String (Array (String × String)) := do
-  let archive? := (e.field? "archiveprefix").map (squash · |>.toLower)
+  let archive? := (e.text? "archiveprefix").map (·.toLower)
   let mut ids := #[]
   for (name, isValid) in identifierFields do
-    let some v := (e.field? name).map squash | continue
+    let some v := e.text? name | continue
     let v := match name with
-      | "doi" => (v.splitOn "doi.org/").getLast!
+      | "url" => untex v
+      | "doi" => (untex v |>.splitOn "doi.org/").getLast!
       | "zbl" => squash (if v.startsWith "Zbl" then (v.drop 3).toString else v)
-      | "mrnumber" => squash (if v.startsWith "MR" then (v.drop 2).toString else v)
+      | "mrnumber" =>
+        let v := squash (if v.startsWith "MR" then (v.drop 2).toString else v)
+        match v.splitOn " (" with
+        | [number, review] => if review.endsWith ")" then number else v
+        | _ => v
       | _ =>
         let v := if v.toLower.startsWith "arxiv:" then squash (v.drop 6).toString else v
         -- an old arXiv identifier may be given as its number, with the archive in `primaryclass`
-        match (e.field? "primaryclass").map squash with
+        match e.text? "primaryclass" with
         | some archive =>
           if v.length == 7 && allDigits v.toList then s!"{(archive.splitOn ".").head!}/{v}" else v
         | none => v
@@ -208,8 +258,33 @@ def BibEntry.identifier? (e : BibEntry) (name : String) : Option String :=
 def opt {α : Type} [ToJson α] (key : String) (value : Option α) : List (String × Json) :=
   (value.map fun v => (key, toJson v)).toList
 
-/-- `s` without its braces, and with its whitespace squashed. -/
-def unbrace (s : String) : String := squash ((s.replace "{" "").replace "}" "")
+/-- Whether a `{` after `before`, a text given from its end, begins an argument: the text ends
+with a command such as `\emph`, an accent such as `\'`, `^`, `_`, or the `}` of an argument. -/
+def beginsArgument : List Char → Bool
+  | '^' :: _ | '_' :: _ | '}' :: _ => true
+  | before =>
+    match before.dropWhile Char.isAlpha with
+    | '\\' :: _ => true
+    | _ :: '\\' :: _ => before.head?.any (!·.isAlpha)
+    | _ => false
+
+/-- `text` without the braces that only group, where `out` is what precedes it, from its end,
+`kept` says of each brace that is open whether it stays, and `math` whether a formula is open. -/
+def unbraceAux : (text out : List Char) → (kept : List Bool) → (math : Bool) → List Char
+  | [], out, _, _ => out.reverse
+  | '\\' :: c :: text, out, kept, math => unbraceAux text (c :: '\\' :: out) kept math
+  | '$' :: text, out, kept, math => unbraceAux text ('$' :: out) kept !math
+  | '{' :: text, out, kept, math =>
+    let keep := math || beginsArgument out || text.head? == some '\\'
+    unbraceAux text (if keep then '{' :: out else out) (keep :: kept) math
+  | '}' :: text, out, keep :: kept, math =>
+    unbraceAux text (if keep then '}' :: out else out) kept math
+  | c :: text, out, kept, math => unbraceAux text (c :: out) kept math
+
+/-- `s` without the braces that only group, as in `{DOI}` or `{The Test Group}`, and with its
+whitespace squashed. The braces that LaTeX needs stay: those of an argument, as in `\H{o}`, those
+around a command, as in `{\o}`, and those of a formula between `$`s. -/
+def unbrace (s : String) : String := squash (String.ofList (unbraceAux s.toList [] [] false))
 
 /-- The pieces of `s` between the characters satisfying `sep` outside braces. -/
 def splitTop (s : String) (sep : Char → Bool) : List String :=
@@ -247,28 +322,28 @@ def cslType : String → String
 /-- The CSL-JSON item of a BibTeX entry. `number` is the issue of a journal, the number of a book
 in its series, and otherwise the number of the work itself. -/
 def BibEntry.csl (e : BibEntry) : Json :=
-  let text (csl bib : String) := opt csl ((e.field? bib).map unbrace)
+  let text (csl bib : String) := opt csl ((e.text? bib).map unbrace |>.filter (!·.isEmpty))
   let number := if e.type == "article" then "issue"
     else if ["book", "incollection", "inbook", "inproceedings", "proceedings"].contains e.type
     then "collection-number" else "number"
-  let year := (e.field? "year").map squash |>.filter (allDigits ·.toList)
+  let year := (e.text? "year").filter (allDigits ·.toList)
   (json% { id : $(e.key), type : $(cslType e.type) }).mergeObj <| Json.mkObj <|
-    text "title" "title" ++ opt "author" ((e.field? "author").map cslNames) ++
-    opt "editor" ((e.field? "editor").map cslNames) ++
-    text "container-title" (if (e.field? "journal").isSome then "journal" else "booktitle") ++
-    text "collection-title" "series" ++ opt "volume" ((e.field? "volume").map squash) ++
-    opt number ((e.field? "number").map squash) ++
-    opt "page" ((e.field? "pages").map fun p => (squash p).replace "--" "–") ++
+    text "title" "title" ++ opt "author" ((e.text? "author").map cslNames) ++
+    opt "editor" ((e.text? "editor").map cslNames) ++
+    text "container-title" (if (e.text? "journal").isSome then "journal" else "booktitle") ++
+    text "collection-title" "series" ++ opt "volume" (e.text? "volume") ++
+    opt number (e.text? "number") ++
+    opt "page" ((e.text? "pages").map (·.replace "--" "–")) ++
     text "edition" "edition" ++ text "publisher" "publisher" ++
     text "publisher-place" "address" ++ text "note" "note" ++
     opt "issued" (year.map fun y => json% { "date-parts" : [[$(y.toNat!)]] }) ++
-    opt "DOI" (e.identifier? "doi") ++ opt "URL" ((e.field? "url").map squash)
+    opt "DOI" (e.identifier? "doi") ++ opt "URL" (e.identifier? "url")
 
 /-- The address of a BibTeX entry, its `url` or else the address of one of its identifiers, and
 the version of the work there, when the address is arXiv's and the identifier names one. -/
 def BibEntry.address (e : BibEntry) : Option (String × Option String) :=
   let plain (uri : String) : String × Option String := (uri, none)
-  ((e.field? "url").map (plain <| squash ·)).orElse fun _ =>
+  ((e.identifier? "url").map plain).orElse fun _ =>
   ((e.identifier? "doi").map (plain s!"https://doi.org/{·}")).orElse fun _ =>
   ((e.identifier? "eprint").map fun id =>
     let bare := String.ofList (dropVersion id.toList)
@@ -335,10 +410,59 @@ open Doc in
 partial def partCites (p : Part ElabInline ElabBlock Empty) : Array (String × String) :=
   p.title.flatMap inlineCites ++ p.content.flatMap blockCites ++ p.subParts.flatMap partCites
 
+/-- Whether `words`, what follows the `(` of `[key](` or the `:` of `[key]:` up to the end of the
+link that Markdown would read there, are those of a link: an address, which has no whitespace or
+is between `<` and `>`, and perhaps a title in quotes or in parentheses. -/
+def isLinkTarget (words : String) : Bool :=
+  match (squash words).splitOn " " with
+  | [_] => true
+  | address :: title :: _ =>
+    address.startsWith "<" || ["\"", "'", "("].any (title.startsWith ·)
+  | [] => false
+
+/-- Whether `after`, the text after `[key]`, makes of it a link that is not a citation:
+`[key](address)`, as against `[key](Ch. V, §9)`. -/
+def isInlineLink (after : String) : Bool :=
+  match after.toList with
+  | '(' :: rest =>
+    -- what the parentheses hold, when they close
+    let rec inside : List Char → Nat → List Char → Option (List Char)
+      | [], _, _ => none
+      | ')' :: _, 0, held => some held.reverse
+      | ')' :: rest, depth + 1, held => inside rest depth (')' :: held)
+      | '(' :: rest, depth, held => inside rest (depth + 1) ('(' :: held)
+      | c :: rest, depth, held => inside rest depth (c :: held)
+    (inside rest 0 []).any fun held => isLinkTarget (String.ofList held)
+  | _ => false
+
+/-- Whether `[key]:` defines a link, as `[key]: address` does on a line of its own, where `before`
+is the text before the brackets and `after` the text after them. A list of references such as
+`* [key]: Author, *Title*` defines none. -/
+def isLinkDefinition (before after : String) : Bool :=
+  let line := (before.splitOn "\n").getLast!
+  let rest := ((after.drop 1).toString.splitOn "\n").head!
+  after.startsWith ":" && !line.any Char.isAlpha && !(squash rest).isEmpty && isLinkTarget rest
+
+/-- The text of `[text][key]`, where `pieces` are the pieces of a docstring between its `[`s and
+`pieces[i]` begins with `key]`: what is between the `]` before that `[` and the `[` that matches
+it, so the text may have brackets of its own. It is empty for `[key]` alone. -/
+def bracketText (pieces : Array String) (i : Nat) : String := Id.run do
+  unless 2 ≤ i && pieces[i - 1]!.endsWith "]" do return ""
+  let mut depth := 0
+  let mut text := ""
+  for k in [0:i - 1] do
+    let piece := pieces[i - 1 - k]!
+    text := if k == 0 then piece else piece ++ "[" ++ text
+    -- the `]`s of the piece close brackets, and the `[` before it opens one
+    depth := depth + (piece.splitOn "]").length - 2
+    if depth == 0 then return squash (String.ofList text.toList.dropLast)
+  return ""
+
 /-- The key and the text of each citation `[text][key]` or `[key]` in the docstring `doc`, which
 is not a Verso docstring; the text is as it is written, and empty for `[key]`. As in doc-gen4,
-which links these to the bibliography, brackets cite when they hold just a key of `bib`. Brackets
-that are a link of their own, `[key](…)` or `[key][…]`, or its definition, `[key]: …`, do not. -/
+which links these to the bibliography, brackets cite when they hold just a key of `bib`, and so
+does `[key][]`. Brackets that Markdown reads otherwise do not: the text of another link,
+`[key](address)` or `[key][other]`, or a link's definition, `[key]: address`. -/
 def bracketCites (bib : Std.HashMap String BibEntry) (doc : String) : Array (String × String) :=
   Id.run do
     let pieces := (doc.splitOn "[").toArray
@@ -346,13 +470,13 @@ def bracketCites (bib : Std.HashMap String BibEntry) (doc : String) : Array (Str
     for i in [1:pieces.size] do
       let key :: after@(_ :: _) := pieces[i]!.splitOn "]" | continue
       unless bib.contains key do continue
-      let after := "]".intercalate after
-      if after.startsWith "(" || after.startsWith ":" || (after.isEmpty && i + 1 < pieces.size)
-      then continue
-      let text := match (if 2 ≤ i then pieces[i - 1]!.splitOn "]" else []) with
-        | [text, ""] => squash text
-        | _ => ""
-      found := found.push (key, text)
+      -- the text after `[key]`, and before it
+      let after := "[".intercalate ("]".intercalate after :: (pieces.extract (i + 1)).toList)
+      let before := "[".intercalate (pieces.extract 0 i).toList
+      -- `[key][other]`, and not `[key][]`
+      let isText := after.startsWith "[" && !after.startsWith "[]"
+      if isText || isInlineLink after || isLinkDefinition before after then continue
+      found := found.push (key, bracketText pieces i)
     return found
 
 /-- The text before the `(` that matches the `)` that ends a text, reversed, and the text between
@@ -367,22 +491,45 @@ def openingParenthesis : (text : List Char) → (depth : Nat) → (inside : List
   | c :: text, depth, inside => openingParenthesis text depth (c :: inside)
 
 /-- The location that the text of a citation gives, in the format of `docs/references.bib`,
-`Author, *Title* (location)`: what the parentheses that end the text hold, when they follow the
-`*` that closes the title. It is empty when the text is not in this form. -/
-def citedLocation (text : String) : String :=
+`Author, *Title* (location)`: what the parentheses that end the text hold, when they follow one
+of `closing`, the characters that close a title in italics. It is empty when the text is not in
+this form, and when the parentheses hold four digits, which are a year. -/
+def citedLocation (text : String) (closing : List Char := ['*']) : String :=
   match (squash text).toList.reverse with
   | ')' :: before =>
     match openingParenthesis before 0 [] with
     | some (before, inside) =>
-      if (before.dropWhile (· == ' ')).head? == some '*' then
-        squash ((String.ofList inside).replace "*" "")
+      let location := squash ((String.ofList inside).replace "*" "")
+      if (before.dropWhile (· == ' ')).head?.any closing.contains &&
+          !(location.length == 4 && allDigits location.toList) then location
       else ""
     | none => ""
   | _ => ""
 
-/-- Whether the docstring `doc`, which is not a Verso docstring, has the text of a `{cite}` role.
-Only a Verso docstring makes a role of it. -/
-def hasRoleText (doc : String) : Bool := 1 < (doc.splitOn "{cite \"").length
+/-- What follows the first run of just `n` backticks in `text`, when there is one. -/
+partial def afterBackticks (n : Nat) : List Char → Option (List Char)
+  | [] => none
+  | '`' :: text =>
+    let more := text.takeWhile (· == '`')
+    if more.length + 1 == n then some (text.drop more.length)
+    else afterBackticks n (text.drop more.length)
+  | _ :: text => afterBackticks n text
+
+/-- `text` without its code, which is between two runs of the same number of backticks, where
+`out` is what precedes it, from its end. -/
+partial def withoutCode : (text out : List Char) → List Char
+  | [], out => out.reverse
+  | '`' :: text, out =>
+    let more := text.takeWhile (· == '`')
+    let text := text.drop more.length
+    withoutCode ((afterBackticks (more.length + 1) text).getD text) out
+  | c :: text, out => withoutCode text (c :: out)
+
+/-- Whether the docstring `doc`, which is not a Verso docstring, has the text of a `{cite}` role
+outside its code. Only a Verso docstring makes a role of it. -/
+def hasRoleText (doc : String) : Bool :=
+  let has (doc : String) := 1 < (doc.splitOn "{cite \"").length
+  has doc && has (String.ofList (withoutCode doc.toList []))
 
 /-- What the loaded modules cite: the citations of entries of the BibTeX file, the
 cross-reference tags, each with its module, and the docstrings that have the text of a `{cite}`
@@ -417,12 +564,12 @@ def citations (env : Environment) (roots : List Name) (bib : Std.HashMap String 
     for doc in (getModuleDoc? env module).getD #[] do
       if hasRoleText doc.doc then unread := unread.push s!"a module docstring of `{name}`"
       for (key, text) in bracketCites bib doc.doc do
-        found := found.push ⟨name, none, key, citedLocation text⟩
+        found := found.push ⟨name, none, key, citedLocation text ['*', '_']⟩
     for (decl, doc) in docStringExt.getModuleEntries (level := .server) env idx do
       let decl := (privateToUserName decl).toString
       if hasRoleText doc then unread := unread.push s!"the docstring of `{decl}`"
       for (key, text) in bracketCites bib doc do
-        found := found.push ⟨name, some decl, key, citedLocation text⟩
+        found := found.push ⟨name, some decl, key, citedLocation text ['*', '_']⟩
     let mut kept : Array BibCitation := #[]
     for c in found do
       if c.location.isEmpty &&
@@ -517,7 +664,7 @@ structure Args where
   repo : String := ""
   commit : String := ""
   out : System.FilePath := "citations.jsonl"
-  bib : System.FilePath := "docs" / "references.bib"
+  bib : Option System.FilePath := none
   bibliography : Option String := none
   modules : List Name := []
 
@@ -531,7 +678,7 @@ def Args.parse (a : Args) : List String → Except String Args
   | "--repo" :: v :: rest => Args.parse { a with repo := v } rest
   | "--commit" :: v :: rest => Args.parse { a with commit := v } rest
   | "--out" :: v :: rest => Args.parse { a with out := v } rest
-  | "--bib" :: v :: rest => Args.parse { a with bib := v } rest
+  | "--bib" :: v :: rest => Args.parse { a with bib := some v } rest
   | "--bibliography" :: v :: rest => Args.parse { a with bibliography := some v } rest
   | arg :: rest =>
     if arg.startsWith "-" then throw s!"unknown option, or one without a value: `{arg}`"
@@ -548,11 +695,14 @@ def main (args : List String) : IO UInt32 := do
     if a.repo.isEmpty || a.commit.isEmpty || a.modules.isEmpty then
       throw <| .userError usage
     initSearchPath (← findSysroot)
-    let entries ← if ← a.bib.pathExists then readBib a.bib else pure #[]
+    let bibFile := a.bib.getD ("docs" / "references.bib")
+    let hasBib ← bibFile.pathExists
+    if a.bib.isSome && !hasBib then throw <| .userError s!"there is no BibTeX file `{bibFile}`"
+    let entries ← if hasBib then readBib bibFile else pure #[]
     let bib : Std.HashMap String BibEntry := entries.foldl (fun bib e => bib.insert e.key e) {}
     let env ← importModules (a.modules.toArray.map ({ module := · })) {}
     let lines ← IO.ofExcept <| annotations (citations env (a.modules.map Name.getRoot) bib) bib
-      a.bib a.bibliography a.repo a.commit
+      bibFile a.bibliography a.repo a.commit
     IO.FS.writeFile a.out (String.join (lines.toList.map (· ++ "\n")))
     IO.println s!"Wrote {lines.size} Literature Links annotations to {a.out}"
     return 0

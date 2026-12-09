@@ -1,43 +1,64 @@
 #!/usr/bin/env bash
 # A project that requires this package from git, as lean/README.md says, and exports its
-# citations: the project of lean/test/downstream, with the Mathlib and the Lean of this package.
-# Usage: lean/test/downstream.sh [URL [REV]]. By default the package is this checkout, at its
-# HEAD, which Lake can fetch only from a clone with its full history.
+# citations: the project of lean/test/downstream.
+# Usage: lean/test/downstream.sh [MATHLIB TOOLCHAIN]
+# MATHLIB is the revision of the project's Mathlib and TOOLCHAIN its Lean; by default they are
+# this package's. The package is this checkout at its HEAD, which Lake can fetch only from a clone
+# with its full history.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-url=${1:-$root}
-rev=${2:-$(git -C "$root" rev-parse HEAD)}
-if [ "$url" = "$root" ] && [ "$(git -C "$root" rev-parse --is-shallow-repository)" = true ]; then
-  echo "FAILED: this clone is shallow, and Lake cannot fetch from it: run git fetch --unshallow"
-  exit 1
-fi
-mathlib=$(sed -n 's/^rev = "\(.*\)"$/\1/p' "$root/lakefile.toml")
+rev=$(git -C "$root" rev-parse HEAD)
+mathlib=${1:-$(sed -n 's/^rev = "\(.*\)"$/\1/p' "$root/lakefile.toml")}
+toolchain=${2:-$(cat "$root/lean-toolchain")}
+fail() { echo "FAILED: $1"; exit 1; }
+[ "$(git -C "$root" rev-parse --is-shallow-repository)" = false ] ||
+  fail "this clone is shallow, and Lake cannot fetch from it: run git fetch --unshallow"
+git -C "$root" diff --quiet HEAD ||
+  echo "note: the package is tested at HEAD, without the changes that are not committed"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 cp -R "$root/lean/test/downstream/." "$tmp"
-cp "$root/lean-toolchain" "$tmp"
-cat > "$tmp/lakefile.toml" <<TOML
+cd "$tmp"
+echo "$toolchain" > lean-toolchain
+cat > lakefile.toml <<END
 name = "downstream"
 defaultTargets = ["Downstream"]
+
+[[lean_lib]]
+name = "Downstream"
 
 [[require]]
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
 rev = "$mathlib"
+END
+# the project before it requires the package
+MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
+cp lake-manifest.json before.json
+
+# the two steps of lean/README.md
+cat >> lakefile.toml <<END
 
 [[require]]
 name = "literature-links"
-git = "$url"
+git = "$root"
 rev = "$rev"
+END
+MATHLIB_NO_CACHE_ON_UPDATE=1 lake update literature-links
 
-[[lean_lib]]
-name = "Downstream"
-TOML
+# they add the package, and leave the project's Lean, its Mathlib and its other packages
+[ "$(cat lean-toolchain)" = "$toolchain" ] || fail "the update changes the project's Lean"
+python3 - before.json lake-manifest.json <<'END' || fail "the update changes a package of the project"
+import json, sys
+before, after = ({p["name"]: p["rev"] for p in json.load(open(f))["packages"]} for f in sys.argv[1:])
+del after["literature-links"]
+sys.exit(before != after)
+END
 
-cd "$tmp"
-MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
 lake exe cache get
 lake build
-lake exe export_citations --repo https://example.com/downstream --commit 0000000 Downstream
-cmp citations.jsonl expected.jsonl || { echo "FAILED: the export is not expected.jsonl"; cat citations.jsonl; exit 1; }
-echo "lean/test/downstream.sh: the project exports its citations"
+lake exe export_citations --repo https://example.com/downstream \
+  --commit 0000000000000000000000000000000000000000 Downstream
+cmp citations.jsonl expected.jsonl ||
+  { echo "FAILED: the export is not expected.jsonl"; cat citations.jsonl; exit 1; }
+echo "lean/test/downstream.sh: a project with Mathlib $mathlib on $toolchain exports its citations"

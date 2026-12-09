@@ -6,7 +6,7 @@ public import Mathlib.Util.VersoRoles
 
 namespace FixtureMarkdown
 
-/-- Not a Verso docstring, so `{cite "testDoi"}[Theorem 9]` is not a role. -/
+/-- Not a Verso docstring, so {cite "testDoi"}[Theorem 9] is not a role. -/
 public theorem markdown : True := trivial
 
 /-- A Markdown docstring without the text of a role. -/

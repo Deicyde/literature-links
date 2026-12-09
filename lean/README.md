@@ -9,9 +9,12 @@ Literature Links annotations, one per line:
 
 A citation written `[Author, *Title* (location)][key]` also gives its location.
 `LiteratureLinks/ExportCitations.lean` describes the annotations and says when the export stops.
-It is the script of [mathlib4#47111](https://github.com/leanprover-community/mathlib4/pull/47111).
+It began as the script of
+[mathlib4#47111](https://github.com/leanprover-community/mathlib4/pull/47111).
 
 ## Use
+
+The project needs Lean v4.36.0 or later, with the Mathlib of that release or a later one.
 
 Add this repository to the project's `lakefile.toml`:
 
@@ -22,20 +25,31 @@ git = "https://github.com/mathlib-initiative/literature-links"
 rev = "main"
 ```
 
-Run `lake update literature-links` once. Then, from the project's root, after `lake build`:
+or to its `lakefile.lean`:
+
+```lean
+require «literature-links» from git
+  "https://github.com/mathlib-initiative/literature-links" @ "main"
+```
+
+Run `lake update literature-links` once. It adds the package and leaves the project's Lean,
+Mathlib and other packages as they are; Lake warns that the package has no manifest. Then, from
+the project's root, after `lake build`:
 
 ```sh
 lake exe export_citations --repo https://github.com/OWNER/PROJECT \
   --commit "$(git rev-parse HEAD)" PROJECT
-literature-links validate citations.jsonl
 ```
 
-`--bibliography URL` gives the address of the project's bibliography page, for entries that have
-no address of their own. The exporter builds with the project's Mathlib and Lean.
+This writes `citations.jsonl`, or the file that `--out` names, and
+[`literature-links validate`](../docs/tools.md) checks it. `--bib FILE` names the project's BibTeX
+file when it is not `docs/references.bib`, and `--bibliography URL` gives the address of the
+project's bibliography page, for entries that have no address of their own. The exporter builds
+with the project's Mathlib and Lean.
 
 ## Tests
 
 `test/run.sh` runs the exporter on the modules of `test`. `test/downstream.sh` makes the project
 of `test/downstream` require the package from git, as above, and exports its citations. The `lean`
-workflow runs both, exports the citations of the Mathlib commit in the repository's
-`lake-manifest.json`, and checks them with `literature-links validate`.
+workflow runs both, the second also with a later Mathlib and Lean, exports the citations of the
+Mathlib in `lakefile.toml`, and checks them with `literature-links validate`.

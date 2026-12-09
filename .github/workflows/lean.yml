@@ -3,9 +3,9 @@ name: lean
 on:
   push:
     branches: [main]
-    paths: ['lean/**', 'lakefile.toml', 'lake-manifest.json', 'lean-toolchain', '.github/workflows/lean.yml']
+    paths: ['lean/**', 'lakefile.toml', 'lean-toolchain', 'src/**', 'schema/**', 'pyproject.toml', '.github/workflows/lean.yml']
   pull_request:
-    paths: ['lean/**', 'lakefile.toml', 'lake-manifest.json', 'lean-toolchain', '.github/workflows/lean.yml']
+    paths: ['lean/**', 'lakefile.toml', 'lean-toolchain', 'src/**', 'schema/**', 'pyproject.toml', '.github/workflows/lean.yml']
   workflow_dispatch:
 
 permissions:
@@ -15,16 +15,25 @@ jobs:
   export:
     name: export_citations on Mathlib
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - run: python -m pip install .
-      # Installs the toolchain of lean-toolchain, fetches Mathlib's build and builds the exporter.
+      - name: Check the annotations that the tests expect
+        run: literature-links validate lean/test/expected.jsonl lean/test/downstream/expected.jsonl
+      # Installs the toolchain of lean-toolchain, and builds nothing.
       - uses: leanprover/lean-action@v1
         with:
+          auto-config: false
+          use-mathlib-cache: false
           use-github-cache: false
+      - name: Fetch Mathlib's build and build the exporter
+        run: |
+          lake exe cache get
+          lake build
       - name: Run the exporter's tests
         run: lean/test/run.sh
       - name: Export Mathlib's citations
@@ -36,25 +45,34 @@ jobs:
             --bibliography https://leanprover-community.github.io/mathlib4_docs/references.html \
             Mathlib
       - name: Check the annotations
-        run: literature-links validate citations.jsonl
+        run: |
+          literature-links validate citations.jsonl
+          citations=$(grep -c '"citation":' citations.jsonl)
+          tags=$(grep -vc '"citation":' citations.jsonl)
+          echo "$citations citations of the bibliography and $tags tags"
+          [ "$citations" -ge 1000 ] && [ "$tags" -ge 500 ]
       - uses: actions/upload-artifact@v7
         with:
           name: mathlib-citations
           path: citations.jsonl
 
   downstream:
-    name: a project that requires the package
+    name: a project that requires the package (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: the package's Mathlib and Lean
+            project: ''
+          - name: Mathlib of 8 December 2026 on Lean v4.37.0-rc2
+            project: bae5e3305f144d54ac10d82db138a2078dd22e2f leanprover/lean4:v4.37.0-rc2
     steps:
       # The project requires the package from this checkout, and Lake cannot fetch from a shallow one.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - run: python -m pip install .
       # Installs the toolchain of lean-toolchain, and builds nothing.
       - uses: leanprover/lean-action@v1
         with:
@@ -62,6 +80,4 @@ jobs:
           use-mathlib-cache: false
           use-github-cache: false
       - name: Require the package from this checkout and export a project's citations
-        run: lean/test/downstream.sh
-      - name: Check the annotations it must give
-        run: literature-links validate lean/test/downstream/expected.jsonl
+        run: lean/test/downstream.sh ${{ matrix.project }}

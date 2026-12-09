@@ -1,5 +1,9 @@
 # The entries cited by the modules of `test`.
 
+@Preamble{ "\newcommand{\noop}[1]{}" }
+
+@String{tests = "J. Tests"}
+
 @Article{         testDoi,
   author        = {Reader, Anne and Bo {van Writer}},
   title         = {A test entry with a {DOI}},
@@ -37,4 +41,14 @@
   eprint        = {9706118},
   archiveprefix = {arXiv},
   primaryclass  = {hep-th}
+}
+
+@Article{         testString,
+  author        = {Erd{\H{o}}s, Paul and S{\o}ren {Reader}},
+  title         = {A test entry with a string, a {URL} and $\mathbb{R}$},
+  journal       = tests # " (2)",
+  pages         = {},
+  url           = {\url{https://example.org/a\_test}},
+  zbl           = {07123456},
+  mrnumber      = {1066460 (91e:17028)}
 }
