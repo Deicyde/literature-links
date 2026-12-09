@@ -85,6 +85,10 @@ lake exe export_citations
 This writes one annotation for each citation to `citations.jsonl`. The project needs Lean v4.36.0
 or later. See [`export_citations`](lean/README.md).
 
+Mathlib's own citations, exported from its master every day, are in
+[`citations.jsonl`](https://github.com/mathlib-initiative/literature-links/blob/mathlib-citations/citations.jsonl)
+on the branch `mathlib-citations`, which gets a commit each time they change.
+
 ## Documentation
 
 - [Annotation Format Map](https://mathlib-initiative.github.io/literature-links/) and [sample files](examples/companion/)

@@ -1,0 +1,59 @@
+name: mathlib citations
+
+# Every day, exports the citations of Mathlib master with this package's exporter, and commits
+# them as citations.jsonl to the branch mathlib-citations when its annotations change. Each Lean
+# end gives the commit of Mathlib, which changes every day, so the comparison leaves it out.
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mathlib-citations
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # The export requires the package from this checkout, and Lake cannot fetch from a shallow one.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python -m pip install .
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
+            sh -s -- -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Export the citations of Mathlib master
+        run: lean/mathlib-citations.sh "$RUNNER_TEMP/citations.jsonl"
+      - name: Check the annotations
+        run: literature-links validate "$RUNNER_TEMP/citations.jsonl"
+      - name: Commit citations.jsonl to mathlib-citations when its annotations change
+        run: |
+          new=$RUNNER_TEMP/citations.jsonl data=$RUNNER_TEMP/data
+          if git fetch -q origin mathlib-citations; then
+            git worktree add -q "$data" FETCH_HEAD
+          else
+            git worktree add -q --detach "$data"
+            git -C "$data" switch -q --orphan mathlib-citations
+          fi
+          strip() { jq -Sc 'del(.object[].version)' "$1"; }
+          if [ -f "$data/citations.jsonl" ] && cmp -s <(strip "$data/citations.jsonl") <(strip "$new"); then
+            echo "The annotations are those on mathlib-citations: nothing to commit."
+            exit 0
+          fi
+          cp "$new" "$data/citations.jsonl"
+          git -C "$data" add citations.jsonl
+          git -C "$data" -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Update Mathlib's citations (mathlib4@$(head -1 "$new" | jq -r '.object[0].version'))"
+          git -C "$data" push -q origin HEAD:refs/heads/mathlib-citations
