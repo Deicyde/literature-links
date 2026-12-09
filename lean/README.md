@@ -48,9 +48,38 @@ the project's BibTeX file when it is not `docs/references.bib`, and `--bibliogra
 address of the project's bibliography page, for entries that have no address of their own. The
 exporter builds with the project's Mathlib and Lean.
 
+## Places
+
+A folder of places says where the cited locations are: the copy of the work that was read, its
+hash, the page, a quote. The exporter reads `docs/literature-links/places`, or the folder that
+`--places` names. Each work has a folder there, with what its places share in `_defaults.json`:
+
+```json
+{ "subject": { "type": "pdf", "uri": "https://example.com/reader2001.pdf", "version": "v2",
+               "sha256": "6c6a04b64488546e49f0ebb4c6310bb091487b5861b5b525985faec6e80c2e7f",
+               "citation": { "id": "reader2001", "type": "article-journal" } } }
+```
+
+and one place on each line of a file such as `places.jsonl`:
+
+```json
+{ "subject": [ { "title": "Lemma 8.16", "location": { "page": 41, "quote": { "exact": "is a finite test" } } } ], "object": [] }
+```
+
+A citation `[Reader, *A test entry* (Lemma 8.16)][reader2001]` is then exported with this
+subject, with the entry `reader2001` of `docs/references.bib` as its `citation`, and with the
+`extensions` and the `kind` of the place. `citation.id` is the key of the entry, and `title` is
+the location as the docstrings write it, in the numbering of the copy that the place names.
+
+A place is an [unlinked annotation](../docs/spec.md#unlinked-passages-and-checked-absences), read
+with the [folder defaults](../docs/spec.md#folder-defaults), so
+`literature-links scan docs/literature-links/places` checks the folder. The export warns about a
+location that the places of its work lack, and stops on it with `--require-places`.
+
 ## Tests
 
-`test/run.sh` runs the exporter on the modules of `test`. `test/downstream.sh` makes the project
-of `test/downstream` require the package from git, as above, and exports its citations. The `lean`
-workflow runs both, the second also with a later Mathlib and Lean, exports the citations of the
-Mathlib in `lakefile.toml`, and checks them with `literature-links validate`.
+`test/run.sh` runs the exporter on the modules of `test`, with the places of
+`test/docs/literature-links/places`. `test/downstream.sh` makes the project of `test/downstream`
+require the package from git, as above, and exports its citations. The `lean` workflow runs both,
+the second also with a later Mathlib and Lean, exports the citations of the Mathlib in
+`lakefile.toml`, and checks them with `literature-links validate`.

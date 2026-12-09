@@ -44,4 +44,24 @@ public theorem tagged : True := trivial
 bold, {cite "testZbl"}[The Test Group, *A test entry* (§II.4)]. -/
 public theorem locatedRole : True := trivial
 
+/-- A line break before the location,
+{cite "testDoi"}[Reader and van Writer, _A test entry_
+(Theorem 2.3)], and parentheses in a location:
+{cite "testZbl"}[The Test Group, *A test entry* (Theorem 14 (a))]. -/
+public theorem brokenLine : True := trivial
+
+/-- Parentheses that do not end the text,
+{cite "testZbl"}[The Test Group, *A test entry* (Theorem 14), part (a)], and empty ones,
+{cite "testOldArxiv"}[*A test entry* ()]: both cite the whole work. -/
+public theorem notLocated : True := trivial
+
+/-- A role in the parentheses of a sentence (see
+{cite "testDoi"}[Reader and van Writer, _A test entry_ (Theorem 2.3)]). -/
+public theorem inParentheses : True := trivial
+
+/-- Two places of a work and the work itself, which is not exported beside them:
+{cite "testArxiv"}[*A test entry* (Lemma 2)]; {cite "testArxiv"}[*A test entry* (Lemma 1)];
+{cite "testArxiv"}[The Test Group]. -/
+public theorem placesAndWork : True := trivial
+
 end Fixture

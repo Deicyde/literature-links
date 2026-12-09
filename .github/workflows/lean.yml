@@ -22,8 +22,10 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install .
-      - name: Check the annotations that the tests expect
-        run: literature-links validate lean/test/expected.jsonl lean/test/downstream/expected.jsonl
+      - name: Check the annotations that the tests expect, and the places that they read
+        run: |
+          literature-links validate lean/test/expected.jsonl lean/test/downstream/expected.jsonl
+          literature-links scan lean/test/docs/literature-links/places
       # Not leanprover/lean-action, which needs a lake-manifest.json, and the package has none.
       - name: Install elan
         run: |

@@ -1,0 +1,2 @@
+{ "subject": { "type": "pdf", "version": "second edition", "citation": { "id": "testZbl", "type": "book" },
+               "identifiers": { "isbn": "978-0-00-000000-2", "zbmath": "0000.00001" } } }
