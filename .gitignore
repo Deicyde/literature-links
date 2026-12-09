@@ -7,3 +7,6 @@ dist/
 _site/
 .venv/
 .DS_Store
+.lake/
+/citations.jsonl
+/lake-manifest.json

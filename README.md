@@ -61,6 +61,31 @@ To install just the checker at a release tag:
 python -m pip install "git+https://github.com/mathlib-initiative/literature-links@v1.0.2"
 ```
 
+## Export a Lean project's citations
+
+A Lean project that depends on Mathlib can export its citations today: the bibliography citations
+in its docstrings and its cross-reference tags, such as `@[stacks 05GG]`. Add this repository to
+the project's `lakefile.toml`:
+
+```toml
+[[require]]
+name = "literature-links"
+git = "https://github.com/mathlib-initiative/literature-links"
+rev = "main"
+```
+
+Then run:
+
+```sh
+lake update literature-links
+lake build
+lake exe export_citations --repo https://github.com/OWNER/PROJECT \
+  --commit "$(git rev-parse HEAD)" PROJECT
+```
+
+This writes one annotation for each citation to `citations.jsonl`. The project needs Lean v4.36.0
+or later. See [`export_citations`](lean/README.md).
+
 ## Documentation
 
 - [Annotation Format Map](https://mathlib-initiative.github.io/literature-links/) and [sample files](examples/companion/)

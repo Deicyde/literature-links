@@ -1,0 +1,54 @@
+# The entries cited by the modules of `test`.
+
+@Preamble{ "\newcommand{\noop}[1]{}" }
+
+@String{tests = "J. Tests"}
+
+@Article{         testDoi,
+  author        = {Reader, Anne and Bo {van Writer}},
+  title         = {A test entry with a {DOI}},
+  journal       = {J. Tests},
+  volume        = {7},
+  number        = {2},
+  pages         = {11--19},
+  year          = {2001},
+  doi           = {https://doi.org/10.5555/test-entry}
+}
+
+@Book{            testZbl,
+  author        = {{The Test Group}},
+  title         = {A test entry with a zbMATH number},
+  series        = "Test Notes" # " in Mathematics",
+  number        = 3,
+  zbl           = {0000.00000},
+  mrnumber      = {MR0000001}
+}
+
+@Misc{            testArxiv,
+  title         = {A test entry with an arXiv identifier},
+  eprint        = {2101.00001v2},
+  archiveprefix = {arXiv}
+}
+
+@Book{            testNoAddress,
+  author        = {Nobody, N.},
+  title         = {A test entry without an address},
+  year          = {1950}
+}
+
+@Misc{            testOldArxiv,
+  title         = {A test entry with an old arXiv identifier},
+  eprint        = {9706118},
+  archiveprefix = {arXiv},
+  primaryclass  = {hep-th}
+}
+
+@Article{         testString,
+  author        = {Erd{\H{o}}s, Paul and S{\o}ren {Reader}},
+  title         = {A test entry with a string, a {URL} and $\mathbb{R}$},
+  journal       = tests # " (2)",
+  pages         = {},
+  url           = {\url{https://example.org/a\_test}},
+  zbl           = {07123456},
+  mrnumber      = {1066460 (91e:17028)}
+}

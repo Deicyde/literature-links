@@ -1,5 +1,5 @@
 # Everything the test suite reads, so an unpacked sdist runs its tests.
-include CHANGELOG.md CONTRIBUTING.md
+include CHANGELOG.md CONTRIBUTING.md lean/README.md
 graft docs
 graft examples
 graft schema
