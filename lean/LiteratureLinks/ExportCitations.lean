@@ -3,6 +3,7 @@ Copyright (c) 2026 Jack McCarthy. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Jack McCarthy
 -/
+import Lake.CLI.Main
 import Lean.Data.Json.Elab
 import Lean.Data.Position
 import Lean.DocString.Extension
@@ -14,21 +15,28 @@ import Std.Internal.Parsec
 /-!
 # Export citations as Literature Links annotations
 
-    lake exe export_citations --repo URL --commit COMMIT [--out FILE] [--bib FILE]
-      [--bibliography URL] MODULE...
+    lake exe export_citations [--repo URL] [--commit COMMIT] [--out FILE] [--bib FILE]
+      [--bibliography URL] [MODULE...]
 
 loads the modules `MODULE...` and writes one
 [Literature Links](https://github.com/mathlib-initiative/literature-links) annotation per line
 (JSONL) for every citation in the loaded modules whose first name component is that of one of
-`MODULE...`. For Mathlib, after `lake build`:
+`MODULE...`. A project that depends on Mathlib runs, from its root and after `lake build`:
+
+    lake exe export_citations
+
+Without `MODULE...`, the modules are those of the project's Lean libraries that `lake build`
+builds, its default targets, or of all its Lean libraries when none is a default target. `COMMIT`
+is by default the commit of `HEAD`, and `URL` the address of the git remote `origin`, as that of a
+page: `git@github.com:OWNER/PROJECT.git` gives `https://github.com/OWNER/PROJECT`. For the
+Mathlib that a project requires:
 
     lake exe export_citations --repo https://github.com/leanprover-community/mathlib4 \
-      --commit $(git rev-parse HEAD) \
+      --commit $(git -C .lake/packages/mathlib rev-parse HEAD) \
+      --bib .lake/packages/mathlib/docs/references.bib \
       --bibliography https://leanprover-community.github.io/mathlib4_docs/references.html Mathlib
 
-A project that depends on Mathlib runs the same command from its own root, with its own repository
-and modules. The annotations go to `FILE` (default `citations.jsonl`), sorted by `id`, then by
-declaration.
+The annotations go to `FILE` (default `citations.jsonl`), sorted by `id`, then by declaration.
 
 A citation is one of the following.
 
@@ -659,10 +667,57 @@ def annotations (c : Citations) (bib : Std.HashMap String BibEntry) (bibFile : S
 
 /-! ### The command -/
 
+/-- What `git` prints with the arguments `args`, in the current folder, when it succeeds. -/
+def git? (args : Array String) : IO (Option String) := do
+  try
+    let out ← IO.Process.output { cmd := "git", args }
+    return if out.exitCode == 0 then some (squash out.stdout) else none
+  catch _ => return none
+
+/-- The address of the page of the repository at the git remote `remote`:
+`git@github.com:owner/project.git` and `ssh://git@github.com/owner/project` are at
+`https://github.com/owner/project`. It keeps no user name, password or `ssh` port. A remote that
+is a folder has none. -/
+def webAddress? (remote : String) : Option String := do
+  -- without the slashes and the `.git` that end it
+  let reversed := (squash remote).toList.reverse.dropWhile (· == '/')
+  let reversed := if reversed.take 4 == ".git".toList.reverse then reversed.drop 4 else reversed
+  let remote := String.ofList reversed.reverse
+  guard !remote.contains ' '
+  -- `scheme://host/path`, or `host:path`, which is `ssh` and has more than a letter before `:`
+  let (scheme, rest) ← match remote.splitOn "://" with
+    | [scheme, rest] => do
+      guard (["https", "http", "ssh", "git"].contains scheme)
+      pure (scheme, rest)
+    | [rest] => do
+      let host :: path@(_ :: _) := rest.splitOn ":" | none
+      guard (1 < host.length && !host.contains '/')
+      pure ("ssh", host ++ "/" ++ ":".intercalate path)
+    | _ => none
+  let host :: path@(_ :: _) := rest.splitOn "/" | none
+  let host := (host.splitOn "@").getLast!
+  let host := if scheme == "ssh" || scheme == "git" then (host.splitOn ":").head! else host
+  let path := "/".intercalate (path.filter (!·.isEmpty))
+  guard (!host.isEmpty && !path.isEmpty)
+  return s!"{if scheme == "http" then scheme else "https"}://{host}/{path}"
+
+open Lake in
+/-- The modules of the Lean libraries among the default targets of the Lake project of the current
+folder, which `lake build` builds, or of all its Lean libraries when none is a default target. -/
+def projectModules : IO (List Name) := do
+  let (elanInstall?, leanInstall?, lakeInstall?) ← findInstall?
+  let config ← MonadError.runEIO <| mkLoadConfig { elanInstall?, leanInstall?, lakeInstall? }
+  let some ws ← loadWorkspace config |>.toBaseIO
+    | throw <| IO.userError "there is no Lake project to load here: give the modules"
+  let libs := ws.root.defaultTargets.filterMap ws.root.findLeanLib?
+  let libs := if libs.isEmpty then ws.root.leanLibs else libs
+  let modules ← libs.flatMapM fun lib => return (← lib.getModuleArray).map (·.name)
+  return modules.toList
+
 /-- The command line of `export_citations`. -/
 structure Args where
-  repo : String := ""
-  commit : String := ""
+  repo : Option String := none
+  commit : Option String := none
   out : System.FilePath := "citations.jsonl"
   bib : Option System.FilePath := none
   bibliography : Option String := none
@@ -670,13 +725,13 @@ structure Args where
 
 /-- How to call `export_citations`. -/
 def usage : String :=
-  "usage: lake exe export_citations --repo URL --commit COMMIT [--out FILE] [--bib FILE] " ++
-    "[--bibliography URL] MODULE..."
+  "usage: lake exe export_citations [--repo URL] [--commit COMMIT] [--out FILE] [--bib FILE] " ++
+    "[--bibliography URL] [MODULE...]"
 
 /-- The command line `args`, read into `a`. -/
 def Args.parse (a : Args) : List String → Except String Args
-  | "--repo" :: v :: rest => Args.parse { a with repo := v } rest
-  | "--commit" :: v :: rest => Args.parse { a with commit := v } rest
+  | "--repo" :: v :: rest => Args.parse { a with repo := some v } rest
+  | "--commit" :: v :: rest => Args.parse { a with commit := some v } rest
   | "--out" :: v :: rest => Args.parse { a with out := v } rest
   | "--bib" :: v :: rest => Args.parse { a with bib := some v } rest
   | "--bibliography" :: v :: rest => Args.parse { a with bibliography := some v } rest
@@ -692,19 +747,37 @@ open ExportCitations in
 def main (args : List String) : IO UInt32 := do
   try
     let a ← IO.ofExcept <| (Args.parse {} args).mapError (s!"{·}\n{usage}")
-    if a.repo.isEmpty || a.commit.isEmpty || a.modules.isEmpty then
-      throw <| .userError usage
+    let modules ← if a.modules.isEmpty then projectModules else pure a.modules
+    if modules.isEmpty then
+      throw <| .userError "the project has no Lean library: give the modules"
+    let commit ← match a.commit with
+      | some commit => pure commit
+      | none =>
+        let some commit ← git? #["rev-parse", "HEAD"]
+          | throw <| .userError "there is no git commit to read here: give `--commit COMMIT`"
+        pure commit
+    let repo ← match a.repo with
+      | some repo => pure repo
+      | none =>
+        let some repo := (← git? #["remote", "get-url", "origin"]).bind webAddress?
+          | throw <| .userError <|
+              "the git remote `origin` does not give the address of the repository: " ++
+              "give `--repo URL`"
+        pure repo
     initSearchPath (← findSysroot)
     let bibFile := a.bib.getD ("docs" / "references.bib")
     let hasBib ← bibFile.pathExists
     if a.bib.isSome && !hasBib then throw <| .userError s!"there is no BibTeX file `{bibFile}`"
     let entries ← if hasBib then readBib bibFile else pure #[]
     let bib : Std.HashMap String BibEntry := entries.foldl (fun bib e => bib.insert e.key e) {}
-    let env ← importModules (a.modules.toArray.map ({ module := · })) {}
-    let lines ← IO.ofExcept <| annotations (citations env (a.modules.map Name.getRoot) bib) bib
-      bibFile a.bibliography a.repo a.commit
+    let env ← try importModules (modules.toArray.map ({ module := · })) {} catch e =>
+      throw <| .userError s!"{e}\nthe export reads the modules as they are built: run `lake build`"
+    let roots := (modules.map Name.getRoot).eraseDups
+    let lines ← IO.ofExcept <| annotations (citations env roots bib) bib
+      bibFile a.bibliography repo commit
     IO.FS.writeFile a.out (String.join (lines.toList.map (· ++ "\n")))
-    IO.println s!"Wrote {lines.size} Literature Links annotations to {a.out}"
+    IO.println s!"Wrote {lines.size} Literature Links annotations to {a.out}: the citations of \
+      {", ".intercalate (roots.map (·.toString))} at {commit} of {repo}"
     return 0
   catch e =>
     IO.eprintln e

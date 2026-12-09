@@ -79,8 +79,7 @@ Then run:
 ```sh
 lake update literature-links
 lake build
-lake exe export_citations --repo https://github.com/OWNER/PROJECT \
-  --commit "$(git rev-parse HEAD)" PROJECT
+lake exe export_citations
 ```
 
 This writes one annotation for each citation to `citations.jsonl`. The project needs Lean v4.36.0

@@ -43,11 +43,28 @@ run --bibliography $page Fixture FixtureBrackets && cmp "$tmp/out.jsonl" "$tmp/f
 (cd "$tmp" && run FixtureBrackets) && [ -e "$tmp/out.jsonl" ] && [ ! -s "$tmp/out.jsonl" ] ||
   fail "brackets cite without a BibTeX file"
 
-# without `--commit` the command only prints its usage
-if "$exe" --repo https://example.com/fixture Fixture > "$tmp/log" 2>&1; then
-  fail "the command runs without --commit"
-fi
+# with an option that it does not have, the command only prints its usage
+if "$exe" --nothing Fixture > "$tmp/log" 2>&1; then fail "the command runs with --nothing"; fi
 grep -q '^usage: ' "$tmp/log" || fail "the command does not print its usage"
+
+# without `--repo` and `--commit`, they are the address of the git remote `origin`, as that of a
+# page and without what it has of a user, and the commit of `HEAD`
+git init -q "$tmp/repo"
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m test
+sed "s/$commit/$(git -C "$tmp/repo" rev-parse HEAD)/" expected.jsonl > "$tmp/expected.jsonl"
+# the export from `$tmp/repo`, with the arguments $@
+inRepo() {
+  rm -f "$tmp/out.jsonl"
+  (cd "$tmp/repo" && "$exe" --out "$tmp/out.jsonl" --bib "$root/lean/test/docs/references.bib" \
+    --bibliography $page "$@" Fixture FixtureBrackets > "$tmp/log" 2>&1)
+}
+for remote in git@example.com:fixture.git ssh://git@example.com:2222/fixture.git/ \
+    https://user:password@example.com/fixture; do
+  git -C "$tmp/repo" remote remove origin 2> /dev/null || true
+  git -C "$tmp/repo" remote add origin "$remote"
+  inRepo && cmp "$tmp/out.jsonl" "$tmp/expected.jsonl" ||
+    fail "the export is not expected.jsonl with the remote $remote"
+done
 
 # the export with the arguments $2... stops, with the message $1
 stops() {
@@ -63,6 +80,21 @@ bibStops() {
   shift 2
   stops "$say" --bib "$tmp/references.bib" "${@:-Fixture}"
 }
+# a remote that is a folder, and a folder that is in no git repository
+git -C "$tmp/repo" remote set-url origin "$tmp/elsewhere"
+if inRepo; then fail "the export takes a folder as the repository's address"; fi
+grep -qF 'give `--repo URL`' "$tmp/log" || fail "the export does not ask for --repo"
+inRepo --repo https://example.com/fixture && cmp "$tmp/out.jsonl" "$tmp/expected.jsonl" ||
+  fail "the export is not expected.jsonl with --repo and the commit of HEAD"
+if (cd "$tmp" && "$exe" --repo https://example.com/fixture Fixture > "$tmp/log" 2>&1); then
+  fail "the export finds a commit where there is none"
+fi
+grep -qF 'give `--commit COMMIT`' "$tmp/log" || fail "the export does not ask for --commit"
+# this package has no Lean library, so it has no modules to export when none is given
+if (cd "$root" && run); then fail "the export finds modules in a project without a library"; fi
+grep -qF 'the project has no Lean library: give the modules' "$tmp/log" ||
+  fail "the export does not ask for the modules"
+stops 'run `lake build`' FixtureNotBuilt
 stops 'there is no BibTeX file' --bib "$tmp/absent.bib" FixtureBrackets
 stops 'the entry `testNoAddress` has no `url`, `doi`, `zbl`, `mrnumber` or arXiv `eprint`, and there is no `--bibliography` page' \
   FixtureBrackets
