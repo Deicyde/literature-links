@@ -60,10 +60,16 @@ for name in changed:
 sys.exit(bool(changed))
 END
 
+# the project is a git repository, whose remote and commit the export reads
+git init -q
+git remote add origin git@example.com:downstream.git
+git add Downstream.lean docs lakefile.toml lean-toolchain
+git -c user.name=test -c user.email=test@example.com commit -q -m "A project that cites"
+
 lake exe cache get
 lake build
-lake exe export_citations --repo https://example.com/downstream \
-  --commit 0000000000000000000000000000000000000000 Downstream
-cmp citations.jsonl expected.jsonl ||
-  { echo "FAILED: the export is not expected.jsonl"; cat citations.jsonl; exit 1; }
+lake exe export_citations
+sed "s/0000000000000000000000000000000000000000/$(git rev-parse HEAD)/" expected.jsonl |
+  cmp - citations.jsonl ||
+  { echo "FAILED: the export is not expected.jsonl at the commit of HEAD"; cat citations.jsonl; exit 1; }
 echo "lean/test/downstream.sh: a project with Mathlib $mathlib on $toolchain exports its citations"

@@ -37,15 +37,16 @@ Mathlib and other packages as they are; Lake warns that the package has no manif
 the project's root, after `lake build`:
 
 ```sh
-lake exe export_citations --repo https://github.com/OWNER/PROJECT \
-  --commit "$(git rev-parse HEAD)" PROJECT
+lake exe export_citations
 ```
 
 This writes `citations.jsonl`, or the file that `--out` names, and
-[`literature-links validate`](../docs/tools.md) checks it. `--bib FILE` names the project's BibTeX
-file when it is not `docs/references.bib`, and `--bibliography URL` gives the address of the
-project's bibliography page, for entries that have no address of their own. The exporter builds
-with the project's Mathlib and Lean.
+[`literature-links validate`](../docs/tools.md) checks it. It exports the Lean libraries that
+`lake build` builds, at the commit of `HEAD`, and takes the repository's address from the git
+remote `origin`. Module names, `--commit COMMIT` and `--repo URL` give others. `--bib FILE` names
+the project's BibTeX file when it is not `docs/references.bib`, and `--bibliography URL` gives the
+address of the project's bibliography page, for entries that have no address of their own. The
+exporter builds with the project's Mathlib and Lean.
 
 ## Tests
 

@@ -16,3 +16,5 @@ rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 name = "export_citations"
 root = "LiteratureLinks.ExportCitations"
 srcDir = "lean"
+# it loads the project's Lake configuration
+supportInterpreter = true
