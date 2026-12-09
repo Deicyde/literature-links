@@ -50,9 +50,14 @@ MATHLIB_NO_CACHE_ON_UPDATE=1 lake update literature-links
 [ "$(cat lean-toolchain)" = "$toolchain" ] || fail "the update changes the project's Lean"
 python3 - before.json lake-manifest.json <<'END' || fail "the update changes a package of the project"
 import json, sys
-before, after = ({p["name"]: p["rev"] for p in json.load(open(f))["packages"]} for f in sys.argv[1:])
+# the manifest has a name that is not an identifier between « and »
+before, after = ({p["name"].strip("«»"): p["rev"] for p in json.load(open(f))["packages"]}
+                 for f in sys.argv[1:])
 del after["literature-links"]
-sys.exit(before != after)
+changed = [name for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)]
+for name in changed:
+    print(f"{name}: {before.get(name)} becomes {after.get(name)}")
+sys.exit(bool(changed))
 END
 
 lake exe cache get

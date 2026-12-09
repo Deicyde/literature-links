@@ -24,14 +24,15 @@ jobs:
       - run: python -m pip install .
       - name: Check the annotations that the tests expect
         run: literature-links validate lean/test/expected.jsonl lean/test/downstream/expected.jsonl
-      # Installs the toolchain of lean-toolchain, and builds nothing.
-      - uses: leanprover/lean-action@v1
-        with:
-          auto-config: false
-          use-mathlib-cache: false
-          use-github-cache: false
-      - name: Fetch Mathlib's build and build the exporter
+      # Not leanprover/lean-action, which needs a lake-manifest.json, and the package has none.
+      - name: Install elan
         run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
+            sh -s -- -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Fetch Mathlib and its build, and build the exporter
+        run: |
+          MATHLIB_NO_CACHE_ON_UPDATE=1 lake update
           lake exe cache get
           lake build
       - name: Run the exporter's tests
@@ -73,11 +74,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # Installs the toolchain of lean-toolchain, and builds nothing.
-      - uses: leanprover/lean-action@v1
-        with:
-          auto-config: false
-          use-mathlib-cache: false
-          use-github-cache: false
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
+            sh -s -- -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Require the package from this checkout and export a project's citations
         run: lean/test/downstream.sh ${{ matrix.project }}
