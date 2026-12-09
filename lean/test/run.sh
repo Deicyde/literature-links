@@ -32,9 +32,19 @@ for module in Fixture FixtureBrackets FixtureMarkdown; do
     fail "$module.lean does not compile without a message"
 done
 
-# roles, brackets and tags, with a location only from `Author, *Title* (location)`, sorted
+# roles, brackets and tags, with a location only from `Author, *Title* (location)`, sorted; a
+# location that is a place of `docs/literature-links/places` is exported as the place
 run --bibliography $page Fixture FixtureBrackets || fail "the export stops"
 cmp "$tmp/out.jsonl" expected.jsonl || fail "the export is not expected.jsonl"
+# the export warns about each location that the places of its work lack, and about no other
+[ "$(grep -c '^warning: ' "$tmp/log")" = 4 ] || fail "the export does not give four warnings"
+for site in 'Lemma 2`, cited in the docstring of `FixtureBrackets.otherForms`' \
+    'Lemma 5`, cited in the docstring of `FixtureBrackets.notLinks`' \
+    'Lemma 6`, cited in the docstring of `FixtureBrackets.nestedAndYear`' \
+    'Proposition 3.1.2/1(2)`, cited in the docstring of `FixtureBrackets.located`'; do
+  grep -qF "warning: \`testDoi\` has no place \`$site: its places are \`Lemma 8.16\`, \`Theorem 2.3\`" \
+    "$tmp/log" || fail "the export does not warn about $site"
+done
 cp "$tmp/out.jsonl" "$tmp/first.jsonl"
 run --bibliography $page Fixture FixtureBrackets && cmp "$tmp/out.jsonl" "$tmp/first.jsonl" ||
   fail "a second run differs"
@@ -56,6 +66,7 @@ sed "s/$commit/$(git -C "$tmp/repo" rev-parse HEAD)/" expected.jsonl > "$tmp/exp
 inRepo() {
   rm -f "$tmp/out.jsonl"
   (cd "$tmp/repo" && "$exe" --out "$tmp/out.jsonl" --bib "$root/lean/test/docs/references.bib" \
+    --places "$root/lean/test/docs/literature-links/places" \
     --bibliography $page "$@" Fixture FixtureBrackets > "$tmp/log" 2>&1)
 }
 for remote in git@example.com:fixture.git ssh://git@example.com:2222/fixture.git/ \
@@ -112,4 +123,57 @@ bibStops 'the field `eprint` of the entry `testArxiv` is malformed: `2101.1`' 's
 bibStops 'the field `url` of the entry `testString` is malformed: `https://example.org/a test`' \
   's|a\\_test|a test|' --bibliography $page FixtureBrackets
 bibStops 'a field or `}` is expected in the entry `testDoi`' 's/^  volume .*/  volume = {7/'
+
+# the folder of places: with `--require-places`, a location that the places of its work lack
+# stops the export
+stops '`testDoi` has no place `Lemma 2`, cited in the docstring of `FixtureBrackets.otherForms`' \
+  --bibliography $page --require-places Fixture FixtureBrackets
+stops "there is no folder of places \`$tmp/absent\`" --places "$tmp/absent" Fixture
+# without a place, a location is the `title` of the work, and there is nothing to warn about
+mkdir "$tmp/none"
+run --bibliography $page --places "$tmp/none" Fixture || fail "the export stops without places"
+grep -qF '"id":"testDoi:Lemma 8.16"' "$tmp/out.jsonl" || fail "a location is not exported"
+if grep -q 'sha256\|^warning: ' "$tmp/out.jsonl" "$tmp/log"; then
+  fail "the export has a place, or a warning, without places"
+fi
+# the export with the folder of places `$tmp/places`, whose file $1 has the lines $3..., stops
+# with the message $2
+placesStop() {
+  file=$1 say=$2; shift 2
+  rm -rf "$tmp/places"; mkdir -p "$tmp/places/work"
+  printf '%s\n' "$@" > "$tmp/places/work/$file"
+  stops "$say" --bibliography $page --places "$tmp/places" Fixture
+}
+end='{"citation":{"id":"testDoi"},"title":"Lemma 8.16"}'
+file=$tmp/places/work/places.jsonl
+placesStop places.jsonl \
+  "there are two places for \`Lemma 8.16\` of \`testDoi\`: line 1 of \`$file\` and line 3 of \`$file\`" \
+  "{\"subject\":[$end],\"object\":[]}" '' "{\"subject\":[$end],\"object\":[]}"
+placesStop linked.json 'linked.json` is not a place: its `object` is not `[]`' \
+  "{\"subject\":[$end],\"object\":[{\"type\":\"lean\"}]}"
+placesStop checked.json 'checked.json` is not a place: its `object` is not `[]`' "{\"subject\":[$end]}"
+placesStop untitled.json \
+  'untitled.json` is not a place: no end of its `subject` has a `citation.id` and a `title`' \
+  '{"subject":[{"citation":{"id":"testDoi"}}],"object":[]}'
+placesStop cut.json 'cut.json` is not JSON' '{"subject":'
+placesStop list.json 'list.json` is not a JSON object' '[]'
+# a relative `uri` or `profile` of a place, or of the defaults of its folder, is rewritten to
+# resolve from the exported file
+rm -rf "$tmp/places"; mkdir -p "$tmp/places/a work" "$tmp/sub"
+echo '{"subject":{"type":"pdf","uri":"../copies/test-entry.pdf","citation":{"id":"testDoi"}}}' \
+  > "$tmp/places/a work/_defaults.json"
+echo '{"subject":[{"title":"Lemma 8.16","location":{"page":41}},
+  {"type":"html","uri":"errata.html?lemma=8.16","title":"Lemma 8.16",
+   "location":{"profile":"profiles/row.md","row":3}},
+  {"type":"html","uri":"https://example.com/errata.html","title":"Lemma 8.16"}],"object":[]}' \
+  > "$tmp/places/a work/lemma.json"
+run --bibliography $page --places "$tmp/places" Fixture || fail "the export stops on a relative uri"
+for reference in '"uri":"places/a%20work/../copies/test-entry.pdf"' \
+    '"uri":"places/a%20work/errata.html?lemma=8.16"' '"profile":"places/a%20work/profiles/row.md"' \
+    '"uri":"https://example.com/errata.html"'; do
+  grep -qF "$reference" "$tmp/out.jsonl" || fail "the export does not have $reference"
+done
+run --out "$tmp/sub/out.jsonl" --bibliography $page --places "$tmp/places" Fixture &&
+  grep -qF '"uri":"../places/a%20work/../copies/test-entry.pdf"' "$tmp/sub/out.jsonl" ||
+  fail "a relative uri does not resolve from a file in another folder"
 echo "lean/test/run.sh: all tests pass"

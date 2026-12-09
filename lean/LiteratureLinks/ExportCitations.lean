@@ -16,7 +16,7 @@ import Std.Internal.Parsec
 # Export citations as Literature Links annotations
 
     lake exe export_citations [--repo URL] [--commit COMMIT] [--out FILE] [--bib FILE]
-      [--bibliography URL] [MODULE...]
+      [--bibliography URL] [--places DIR] [--require-places] [MODULE...]
 
 loads the modules `MODULE...` and writes one
 [Literature Links](https://github.com/mathlib-initiative/literature-links) annotation per line
@@ -54,6 +54,16 @@ A citation is one of the following.
   they follow the title in italics, `*Title*` or, in brackets, `_Title_`, and do not hold a year.
   The subject then has the location as its `title`, and the `id` is `key:location`. No location
   is read from a text in another form.
+
+  The folder of places `--places` (default `docs/literature-links/places`, which a project may
+  lack) says where the locations are: the copy of the work that was read, its `sha256`, the page,
+  a quote. A place is an unlinked annotation, one whose `object` is `[]`, in a `.json`, `.jsonl`
+  or `.ndjson` file of the folder, read with the `_defaults.json` files from the folder down to
+  its own; a folder for each work, with what its places share in `_defaults.json`, keeps them
+  short. A subject end of the place names the work, as its `citation.id`, and the location, as
+  its `title`. A citation that gives that location of that work has the ends of the place as its
+  subject, with the entry as the `citation`, and the `extensions` and the `kind` of the place.
+  A relative `uri` of a place is rewritten to resolve from `FILE`.
 * A cross-reference tag such as `@[stacks 05GG "(1)"]`. The subject of its annotation is the entry
   of the database, with the tag under the database's short name in `identifiers`, the object is
   the declaration, and the tag's comment is the `note`.
@@ -65,7 +75,10 @@ whose `key` the file lacks. The export stops on such a role, writing nothing, an
 entry that has a malformed identifier, or no address when no `--bibliography` is given, on a
 docstring that has the text of a role outside code and is not a Verso docstring, where the role
 is not read,
-and on a `--bib` file that does not exist.
+and on a `--bib` file that does not exist. It stops on a file of the folder of places that is not
+JSON or holds an annotation that is not a place, and on two places for one location of a work.
+When a work has places and a citation gives a location of it that is none of them, the export
+warns, and with `--require-places` it stops.
 
 The CSL-JSON fields are the BibTeX ones without the braces that only group, as in `{DOI}`: LaTeX
 in them, such as the accents in `Soboci\'nski` and `Erd{\H{o}}s`, is kept as it is written.
@@ -589,6 +602,210 @@ def citations (env : Environment) (roots : List Name) (bib : Std.HashMap String 
       tags := tags.push (name, tag)
   return { bib := cited, tags, unread }
 
+/-! ### Places -/
+
+/-- The members of a JSON object, and none of another value. -/
+def members : Json → List (String × Json)
+  | .obj kvs => kvs.toList
+  | _ => []
+
+/-- The members `inherited` with `value` written over the member `key`, as the folder defaults of
+Literature Links merge (`docs/spec.md`, "Folder defaults"): a `null` removes the member, and stays
+when there is none; two objects merge member by member, at any depth; any other value replaces
+the member. -/
+partial def mergeMember (inherited : List (String × Json)) (key : String) (value : Json) :
+    List (String × Json) :=
+  let others := inherited.filter (·.1 != key)
+  match inherited.lookup key, value with
+  | some _, .null => others
+  | some (.obj old), .obj new =>
+    others ++ [(key, Json.mkObj <|
+      new.toList.foldl (fun merged (k, v) => mergeMember merged k v) old.toList)]
+  | _, _ => others ++ [(key, value)]
+
+/-- The end `written` over the end template `template`: its members merge over the template's,
+and its `location` replaces the template's whole. -/
+def mergeEnd (template written : Json) : Json :=
+  Json.mkObj <| (members written).foldl (init := members template) fun merged (k, v) =>
+    if k == "location" && !v.isNull then merged.filter (·.1 != k) ++ [(k, v)]
+    else mergeMember merged k v
+
+/-- The sides of an annotation. -/
+def sides : List String := ["subject", "object"]
+
+/-- `written` over `inherited`, two JSON objects: an annotation over the defaults of its folder
+or, when `defaults` holds, a defaults file over those of the folders above it. Where `inherited`
+has an end template, an object, as a side, each end that `written` lists there merges over it,
+unless it has a `uri` of its own, and an annotation that leaves the side out gets the template
+alone. -/
+def mergeDefaults (inherited written : Json) (defaults : Bool := false) : Json :=
+  let merged := (members written).foldl (init := members inherited) fun merged (k, v) =>
+    match (if sides.contains k then merged.lookup k else none), v with
+    | some (.obj template), .arr ends =>
+      merged.filter (·.1 != k) ++ [(k, .arr <| ends.map fun e =>
+        match e with
+        | .obj _ =>
+          if (e.getObjVal? "uri").toOption.isSome then e else mergeEnd (.obj template) e
+        | _ => e)]
+    | some (.obj template), .obj _ =>
+      merged.filter (·.1 != k) ++ [(k, mergeEnd (.obj template) v)]
+    | _, _ => mergeMember merged k v
+  Json.mkObj <| if defaults then merged else merged.map fun (k, v) =>
+    match v with
+    | .obj _ =>
+      if sides.contains k && (written.getObjVal? k).toOption.isNone then (k, .arr #[v])
+      else (k, v)
+    | _ => (k, v)
+
+/-- Whether a reference names its document in full: it has a scheme, as `https://example.com`
+has, or begins with `/`. An empty one is not a reference, and is left as it is too. -/
+def isFullRef (ref : String) : Bool :=
+  ref.isEmpty || ref.startsWith "/" ||
+    match ref.splitOn ":" with
+    | scheme :: _ :: _ =>
+      scheme.toList.head?.any Char.isAlpha &&
+        scheme.toList.all fun c => c.isAlphanum || c == '+' || c == '.' || c == '-'
+    | _ => false
+
+/-- The reference `ref` of the file `file`, as a reference from a file of another folder, from
+which `toFolder`, empty or ending in `/`, is the way to the folder of `file`. -/
+def rebaseRef (toFolder file ref : String) : String :=
+  if isFullRef ref then ref
+  else if ref.startsWith "#" || ref.startsWith "?" then toFolder ++ file ++ ref
+  else toFolder ++ ref
+
+/-- `j`, an annotation or a defaults file, with `f` applied to the references of its ends: the
+`uri` of each end, and the `profile` of its `location`. -/
+def mapRefs (f : String → String) (j : Json) : Json :=
+  let fix (holder : Json) (key : String) : Json :=
+    match holder.getObjVal? key with
+    | .ok (.str ref) => holder.setObjVal! key (.str (f ref))
+    | _ => holder
+  let fixEnd (e : Json) : Json :=
+    match e with
+    | .obj _ =>
+      let e := fix e "uri"
+      match e.getObjVal? "location" with
+      | .ok (.obj location) => e.setObjVal! "location" (fix (.obj location) "profile")
+      | _ => e
+    | _ => e
+  sides.foldl (init := j) fun j side =>
+    match j.getObjVal? side with
+    | .ok (.arr ends) => j.setObjVal! side (.arr (ends.map fixEnd))
+    | .ok (.obj template) => j.setObjVal! side (fixEnd (.obj template))
+    | _ => j
+
+/-- The name of a file or of a folder, as a segment of the path of a reference. -/
+def refSegment (name : String) : String :=
+  String.join <| name.toList.map fun
+    | ' ' => "%20" | '%' => "%25" | '#' => "%23" | '?' => "%3F"
+    | c => c.toString
+
+/-- The way from the folder `source` to the folder `target`, both given in full, as the start of
+a relative reference: empty, or ending in `/`. -/
+def relativeFolder (source target : System.FilePath) : String :=
+  let rec strip : List String → List String → List String × List String
+    | a :: as, b :: bs => if a == b then strip as bs else (a :: as, b :: bs)
+    | as, bs => (as, bs)
+  let (up, down) := strip source.components target.components
+  String.join (up.map fun _ => "../") ++ String.join (down.map (refSegment · ++ "/"))
+
+/-- A passage of a work, with what is known of where it is: an unlinked annotation of the folder
+of places, read with the defaults of its folder. `source` names its file, for a message, and
+`kept` has its `extensions` and its `kind`. -/
+structure Place where
+  source : String
+  subject : Array Json
+  kept : List (String × Json)
+
+/-- The places, each under the key of its work and its location, as the work prints it. -/
+abbrev Places := Std.HashMap (String × String) Place
+
+/-- The key of the work of a subject end, its `citation.id`. -/
+def workKey? (e : Json) : Option String :=
+  ((e.getObjVal? "citation").bind (·.getObjValAs? String "id")).toOption
+
+/-- The key of the work and the location that a subject end names, when it has both. -/
+def placeKey? (e : Json) : Option (String × String) := do
+  let key ← workKey? e
+  let title := squash (← (e.getObjValAs? String "title").toOption)
+  guard (!key.isEmpty && !title.isEmpty)
+  return (key, title)
+
+/-- `places` and the annotation `annotation` of `source`. It is an error if the annotation is not
+a place, or if there is already a place for a location that it names. -/
+def addPlace (places : Places) (source : String) (annotation : Json) : Except String Places := do
+  match annotation.getObjVal? "object" with
+  | .ok (.arr object) =>
+    unless object.isEmpty do throw s!"{source} is not a place: its `object` is not `[]`"
+  | _ => throw s!"{source} is not a place: its `object` is not `[]`"
+  let .ok (.arr subject) := annotation.getObjVal? "subject"
+    | throw s!"{source} is not a place: its `subject` is not a list of ends"
+  let keys := (subject.toList.filterMap placeKey?).eraseDups
+  if keys.isEmpty then
+    throw s!"{source} is not a place: no end of its `subject` has a `citation.id` and a `title`"
+  let kept := ["extensions", "kind"].filterMap fun k =>
+    (annotation.getObjVal? k).toOption.map (k, ·)
+  keys.foldlM (init := places) fun places key =>
+    match places[key]? with
+    | some other =>
+      throw s!"there are two places for `{key.2}` of `{key.1}`: {other.source} and {source}"
+    | none => pure (places.insert key { source, subject, kept })
+
+/-- The name of the file that holds the defaults of a folder. -/
+def defaultsName : String := "_defaults.json"
+
+/-- `places` and the places of the folder `dir` and of the folders in it: the annotations of its
+`.json`, `.jsonl` and `.ndjson` files, each over the `_defaults.json` of `dir`, itself over
+`inherited`, the defaults of the folders above. Their relative references are rewritten to
+resolve from the folder `outDir`, given in full, of the file that the export writes. -/
+partial def readPlaces (outDir dir : System.FilePath) (inherited : Json) (places : Places) :
+    IO Places := do
+  let toDir := relativeFolder outDir (← IO.FS.realPath dir)
+  let read (file : System.FilePath) (text source : String) : IO Json :=
+    match Json.parse text with
+    | .ok (.obj j) =>
+      pure (mapRefs (rebaseRef toDir (refSegment (file.fileName.getD ""))) (.obj j))
+    | .ok _ => throw <| .userError s!"{source} is not a JSON object"
+    | .error e => throw <| .userError s!"{source} is not JSON: {e}"
+  let entries := (← dir.readDir).qsort (·.fileName < ·.fileName)
+  let mut inherited := inherited
+  for entry in entries do
+    if entry.fileName == defaultsName then
+      inherited := mergeDefaults inherited (defaults := true)
+        (← read entry.path (← IO.FS.readFile entry.path) s!"`{entry.path}`")
+  let mut places := places
+  for entry in entries do
+    let file := entry.path
+    if entry.fileName == defaultsName || entry.fileName.startsWith "." then continue
+    if ← file.isDir then
+      places ← readPlaces outDir file inherited places
+      continue
+    let extension := (file.extension.getD "").toLower
+    let mut texts : Array (String × String) := #[]
+    if extension == "json" then
+      texts := #[(← IO.FS.readFile file, s!"`{file}`")]
+    else if extension == "jsonl" || extension == "ndjson" then
+      let mut n := 0
+      for line in (← IO.FS.readFile file).splitOn "\n" do
+        n := n + 1
+        unless (squash line).isEmpty do texts := texts.push (line, s!"line {n} of `{file}`")
+    for (text, source) in texts do
+      let annotation := mergeDefaults inherited (← read file text source)
+      places ← IO.ofExcept (addPlace places source annotation)
+  return places
+
+/-- The subject of a citation of the entry `e` at the place `place`: the ends of the place, each
+end of the work with the entry as its `citation` and with the entry's identifiers beside its
+own. -/
+def placedSubject (e : BibEntry) (place : Place) : Array Json :=
+  place.subject.map fun end_ =>
+    if workKey? end_ != some e.key then end_ else
+      let own := members ((end_.getObjVal? "identifiers").toOption.getD (Json.mkObj []))
+      let ids := e.otherIdentifiers.filter (fun (k, _) => !own.any (·.1 == k)) ++ own
+      let end_ := end_.setObjVal! "citation" e.csl
+      if ids.isEmpty then end_ else end_.setObjVal! "identifiers" (Json.mkObj ids)
+
 /-! ### Annotations -/
 
 /-- An annotation to export: its `id`, the declaration or module of its Lean end, and its JSON
@@ -629,16 +846,20 @@ def BibEntry.whereabouts (e : BibEntry) (page? : Option String) : Option (List (
   | none, none => none
 
 /-- The annotation of the citation `c` of the entry `e`. Its `id` is the key, followed by the
-location when the citation gives one, which is then the `title` of the subject. It is an error if
-the entry has a malformed identifier, or has no address when there is no bibliography page
-`page?`. -/
-def bibLine (repo commit : String) (page? : Option String) (e : BibEntry) (c : BibCitation) :
-    Except String Line := do
+location when the citation gives one. The location is then the `title` of the subject or, when it
+is one of `places`, the subject is that of the place. It is an error if the entry has a malformed
+identifier, or has no address when there is no bibliography page `page?` and no place. -/
+def bibLine (repo commit : String) (page? : Option String) (places : Places) (e : BibEntry)
+    (c : BibCitation) : Except String Line := do
   discard e.identifiers
+  let id := if c.location.isEmpty then e.key else s!"{e.key}:{c.location}"
+  if let some place := if c.location.isEmpty then none else places[(e.key, c.location)]? then
+    let annotation := json% { id : $(id), subject : $(Json.arr (placedSubject e place)),
+      object : [$(leanEnd repo commit c.module c.decl?)] }
+    return (id, c.decl?.getD c.module, (annotation.mergeObj (Json.mkObj place.kept)).compress)
   let some whereabouts := e.whereabouts page?
     | throw s!"the entry `{e.key}` has no `url`, `doi`, `zbl`, `mrnumber` or arXiv `eprint`, and \
         there is no `--bibliography` page"
-  let id := if c.location.isEmpty then e.key else s!"{e.key}:{c.location}"
   let subject := Json.mkObj <| whereabouts ++ [("citation", e.csl)] ++
     opt "title" (some c.location |>.filter (!·.isEmpty)) ++
     if e.otherIdentifiers.isEmpty then [] else [("identifiers", Json.mkObj e.otherIdentifiers)]
@@ -646,24 +867,35 @@ def bibLine (repo commit : String) (page? : Option String) (e : BibEntry) (c : B
     object : [$(leanEnd repo commit c.module c.decl?)] }).compress)
 
 /-- The annotations of the citations `c`, one JSON line each, sorted by `id`, then by declaration,
-where `bib` has the entries of the BibTeX file `bibFile`. Every problem is reported, and then
-nothing is exported. -/
+and the warnings, where `bib` has the entries of the BibTeX file `bibFile`. Every problem is
+reported, and then nothing is exported. A citation that gives a location which is none of
+`places`, of a work that has places, is a warning, or a problem when `requirePlaces` holds. -/
 def annotations (c : Citations) (bib : Std.HashMap String BibEntry) (bibFile : System.FilePath)
-    (page? : Option String) (repo commit : String) : Except String (Array String) := do
+    (page? : Option String) (places : Places) (requirePlaces : Bool) (repo commit : String) :
+    Except String (Array String × Array String) := do
   let mut errors := c.unread.map (· ++ " has the text of a `{cite}` role, and is not a Verso \
     docstring, so the role is not read")
+  let mut warnings := #[]
+  let located : Std.HashMap String (Array String) := places.fold (init := {}) fun located key _ =>
+    located.insert key.1 ((located.getD key.1 #[]).push key.2)
   let mut lines := c.tags.map fun (module, tag) => tagLine repo commit module tag
   for b in c.bib do
-    match bib[b.key]?.map (bibLine repo commit page? · b) with
+    match bib[b.key]?.map (bibLine repo commit page? places · b) with
     | none => errors := errors.push s!"`{bibFile}` has no entry `{b.key}`, cited in {b.site}"
     | some (.error msg) => errors := errors.push msg
     | some (.ok line) => lines := lines.push line
+    let known := located.getD b.key #[]
+    unless b.location.isEmpty || known.isEmpty || known.contains b.location do
+      let known := ", ".intercalate ((known.qsort (· < ·)).toList.map (s!"`{·}`"))
+      let message := s!"`{b.key}` has no place `{b.location}`, cited in {b.site}: its places \
+        are {known}"
+      if requirePlaces then errors := errors.push message else warnings := warnings.push message
   unless errors.isEmpty do
     throw s!"cannot export the citations:{String.join (errors.toList.eraseDups.map ("\n  " ++ ·))}"
   -- a canonical order, by `id`, then declaration, keeps the exported file stable
   let sorted := lines.qsort fun a b =>
     (compare a.1 b.1 |>.then (compare a.2.1 b.2.1) |>.then (compare a.2.2 b.2.2)).isLT
-  return sorted.map (·.2.2)
+  return (sorted.map (·.2.2), warnings.toList.eraseDups.toArray.qsort (· < ·))
 
 /-! ### The command -/
 
@@ -721,12 +953,14 @@ structure Args where
   out : System.FilePath := "citations.jsonl"
   bib : Option System.FilePath := none
   bibliography : Option String := none
+  places : Option System.FilePath := none
+  requirePlaces : Bool := false
   modules : List Name := []
 
 /-- How to call `export_citations`. -/
 def usage : String :=
   "usage: lake exe export_citations [--repo URL] [--commit COMMIT] [--out FILE] [--bib FILE] " ++
-    "[--bibliography URL] [MODULE...]"
+    "[--bibliography URL] [--places DIR] [--require-places] [MODULE...]"
 
 /-- The command line `args`, read into `a`. -/
 def Args.parse (a : Args) : List String → Except String Args
@@ -735,6 +969,8 @@ def Args.parse (a : Args) : List String → Except String Args
   | "--out" :: v :: rest => Args.parse { a with out := v } rest
   | "--bib" :: v :: rest => Args.parse { a with bib := some v } rest
   | "--bibliography" :: v :: rest => Args.parse { a with bibliography := some v } rest
+  | "--places" :: v :: rest => Args.parse { a with places := some v } rest
+  | "--require-places" :: rest => Args.parse { a with requirePlaces := true } rest
   | arg :: rest =>
     if arg.startsWith "-" then throw s!"unknown option, or one without a value: `{arg}`"
     else Args.parse { a with modules := a.modules ++ [arg.toName] } rest
@@ -770,11 +1006,19 @@ def main (args : List String) : IO UInt32 := do
     if a.bib.isSome && !hasBib then throw <| .userError s!"there is no BibTeX file `{bibFile}`"
     let entries ← if hasBib then readBib bibFile else pure #[]
     let bib : Std.HashMap String BibEntry := entries.foldl (fun bib e => bib.insert e.key e) {}
+    let placesDir := a.places.getD ("docs" / "literature-links" / "places")
+    let hasPlaces ← placesDir.isDir
+    if a.places.isSome && !hasPlaces then
+      throw <| .userError s!"there is no folder of places `{placesDir}`"
+    let outDir := (a.out.parent.filter (!·.toString.isEmpty)).getD "."
+    let places ← if hasPlaces then readPlaces (← IO.FS.realPath outDir) placesDir (Json.mkObj []) {}
+      else pure {}
     let env ← try importModules (modules.toArray.map ({ module := · })) {} catch e =>
       throw <| .userError s!"{e}\nthe export reads the modules as they are built: run `lake build`"
     let roots := (modules.map Name.getRoot).eraseDups
-    let lines ← IO.ofExcept <| annotations (citations env roots bib) bib
-      bibFile a.bibliography repo commit
+    let (lines, warnings) ← IO.ofExcept <| annotations (citations env roots bib) bib
+      bibFile a.bibliography places a.requirePlaces repo commit
+    for warning in warnings do IO.eprintln s!"warning: {warning}"
     IO.FS.writeFile a.out (String.join (lines.toList.map (· ++ "\n")))
     IO.println s!"Wrote {lines.size} Literature Links annotations to {a.out}: the citations of \
       {", ".intercalate (roots.map (·.toString))} at {commit} of {repo}"
