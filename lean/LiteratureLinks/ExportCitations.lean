@@ -55,15 +55,18 @@ A citation is one of the following.
   The subject then has the location as its `title`, and the `id` is `key:location`. No location
   is read from a text in another form.
 
-  The folder of places `--places` (default `docs/literature-links/places`, which a project may
-  lack) says where the locations are: the copy of the work that was read, its `sha256`, the page,
-  a quote. A place is an unlinked annotation, one whose `object` is `[]`, in a `.json`, `.jsonl`
-  or `.ndjson` file of the folder, read with the `_defaults.json` files from the folder down to
-  its own; a folder for each work, with what its places share in `_defaults.json`, keeps them
-  short. A subject end of the place names the work, as its `citation.id`, and the location, as
-  its `title`. A citation that gives that location of that work has the ends of the place as its
-  subject, with the entry as the `citation`, and the `extensions` and the `kind` of the place.
-  A relative `uri` of a place is rewritten to resolve from `FILE`.
+  The folder of places `--places` (default `literature-links/places` beside the BibTeX file,
+  `docs/literature-links/places`, which a project may lack) says where the locations are: the
+  copy of the work that was read, its `sha256`, the page, a quote. A place is an unlinked
+  annotation, one whose `object` is `[]`, in a `.json`, `.jsonl` or `.ndjson` file of the folder,
+  read with the `_defaults.json` files from the folder down to its own; a folder for each work,
+  with what its places share in `_defaults.json`, keeps them short. The folder is read as
+  `literature-links scan --root DIR DIR` reads it: hidden folders too, and no symbolic link. A
+  subject end of the place names the work, as its `citation.id`, and the location, as its
+  `title`. A citation that gives that location of that work has the ends of the place as its
+  subject, with the entry as the `citation` and the entry's identifiers beside the end's own, and
+  the `extensions` and the `kind` of the place. A relative `uri` of a place is rewritten to
+  resolve from `FILE`.
 * A cross-reference tag such as `@[stacks 05GG "(1)"]`. The subject of its annotation is the entry
   of the database, with the tag under the database's short name in `identifiers`, the object is
   the declaration, and the tag's comment is the `note`.
@@ -76,7 +79,8 @@ entry that has a malformed identifier, or no address when no `--bibliography` is
 docstring that has the text of a role outside code and is not a Verso docstring, where the role
 is not read,
 and on a `--bib` file that does not exist. It stops on a file of the folder of places that is not
-JSON or holds an annotation that is not a place, and on two places for one location of a work.
+JSON or holds an annotation that is not a place, on a place that has an end without a `type` or a
+`uri` or that names no entry of the BibTeX file, and on two places for one location of a work.
 When a work has places and a citation gives a location of it that is none of them, the export
 warns, and with `--require-places` it stops.
 
@@ -695,11 +699,16 @@ def mapRefs (f : String → String) (j : Json) : Json :=
     | .ok (.obj template) => j.setObjVal! side (fixEnd (.obj template))
     | _ => j
 
-/-- The name of a file or of a folder, as a segment of the path of a reference. -/
+/-- The name of a file or of a folder, as a segment of the path of a reference: every character
+but the letters and digits of ASCII and ``-._~!$&'()*+,;=@`` is percent-encoded, so that none
+ends the path, none makes the name read as a scheme, and none is a character that a reference may
+not have. -/
 def refSegment (name : String) : String :=
-  String.join <| name.toList.map fun
-    | ' ' => "%20" | '%' => "%25" | '#' => "%23" | '?' => "%3F"
-    | c => c.toString
+  let hex (n : Nat) : String := (Char.ofNat (if n < 10 then 48 + n else 55 + n)).toString
+  String.join <| name.toList.map fun c =>
+    if c.isAlphanum || "-._~!$&'()*+,;=@".toList.contains c then c.toString
+    else String.join <| c.toString.toUTF8.toList.map fun b =>
+      "%" ++ hex (b.toNat / 16) ++ hex (b.toNat % 16)
 
 /-- The way from the folder `source` to the folder `target`, both given in full, as the start of
 a relative reference: empty, or ending in `/`. -/
@@ -707,7 +716,9 @@ def relativeFolder (source target : System.FilePath) : String :=
   let rec strip : List String → List String → List String × List String
     | a :: as, b :: bs => if a == b then strip as bs else (a :: as, b :: bs)
     | as, bs => (as, bs)
-  let (up, down) := strip source.components target.components
+  -- the root folder has an empty component
+  let parts (folder : System.FilePath) := folder.components.filter (!·.isEmpty)
+  let (up, down) := strip (parts source) (parts target)
   String.join (up.map fun _ => "../") ++ String.join (down.map (refSegment · ++ "/"))
 
 /-- A passage of a work, with what is known of where it is: an unlinked annotation of the folder
@@ -733,7 +744,8 @@ def placeKey? (e : Json) : Option (String × String) := do
   return (key, title)
 
 /-- `places` and the annotation `annotation` of `source`. It is an error if the annotation is not
-a place, or if there is already a place for a location that it names. -/
+a place, if an end of its subject has no `type` or no `uri`, which an end needs, or if there is
+already a place for a location that it names. -/
 def addPlace (places : Places) (source : String) (annotation : Json) : Except String Places := do
   match annotation.getObjVal? "object" with
   | .ok (.arr object) =>
@@ -744,6 +756,9 @@ def addPlace (places : Places) (source : String) (annotation : Json) : Except St
   let keys := (subject.toList.filterMap placeKey?).eraseDups
   if keys.isEmpty then
     throw s!"{source} is not a place: no end of its `subject` has a `citation.id` and a `title`"
+  for end_ in subject do
+    unless ["type", "uri"].all fun k => (end_.getObjValAs? String k).toOption.any (!·.isEmpty) do
+      throw s!"{source} has an end of its `subject` without a `type` or without a `uri`"
   let kept := ["extensions", "kind"].filterMap fun k =>
     (annotation.getObjVal? k).toOption.map (k, ·)
   keys.foldlM (init := places) fun places key =>
@@ -758,7 +773,9 @@ def defaultsName : String := "_defaults.json"
 /-- `places` and the places of the folder `dir` and of the folders in it: the annotations of its
 `.json`, `.jsonl` and `.ndjson` files, each over the `_defaults.json` of `dir`, itself over
 `inherited`, the defaults of the folders above. Their relative references are rewritten to
-resolve from the folder `outDir`, given in full, of the file that the export writes. -/
+resolve from the folder `outDir`, given in full, of the file that the export writes. The folder is
+read as the Python package reads it: a symbolic link is skipped, and is an error when it is a
+`_defaults.json`; CRLF, CR and LF each end a line of a `.jsonl` or `.ndjson` file. -/
 partial def readPlaces (outDir dir : System.FilePath) (inherited : Json) (places : Places) :
     IO Places := do
   let toDir := relativeFolder outDir (← IO.FS.realPath dir)
@@ -769,15 +786,20 @@ partial def readPlaces (outDir dir : System.FilePath) (inherited : Json) (places
     | .ok _ => throw <| .userError s!"{source} is not a JSON object"
     | .error e => throw <| .userError s!"{source} is not JSON: {e}"
   let entries := (← dir.readDir).qsort (·.fileName < ·.fileName)
+  let isLink (file : System.FilePath) : IO Bool := do
+    return (← file.symlinkMetadata).type matches .symlink
   let mut inherited := inherited
   for entry in entries do
     if entry.fileName == defaultsName then
+      if ← isLink entry.path then
+        throw <| .userError s!"`{entry.path}` is a symbolic link, which the defaults of a folder \
+          may not be"
       inherited := mergeDefaults inherited (defaults := true)
         (← read entry.path (← IO.FS.readFile entry.path) s!"`{entry.path}`")
   let mut places := places
   for entry in entries do
     let file := entry.path
-    if entry.fileName == defaultsName || entry.fileName.startsWith "." then continue
+    if entry.fileName == defaultsName || (← isLink file) then continue
     if ← file.isDir then
       places ← readPlaces outDir file inherited places
       continue
@@ -787,7 +809,8 @@ partial def readPlaces (outDir dir : System.FilePath) (inherited : Json) (places
       texts := #[(← IO.FS.readFile file, s!"`{file}`")]
     else if extension == "jsonl" || extension == "ndjson" then
       let mut n := 0
-      for line in (← IO.FS.readFile file).splitOn "\n" do
+      let text := ((← IO.FS.readFile file).replace "\r\n" "\n").replace "\r" "\n"
+      for line in text.splitOn "\n" do
         n := n + 1
         unless (squash line).isEmpty do texts := texts.push (line, s!"line {n} of `{file}`")
     for (text, source) in texts do
@@ -868,8 +891,9 @@ def bibLine (repo commit : String) (page? : Option String) (places : Places) (e 
 
 /-- The annotations of the citations `c`, one JSON line each, sorted by `id`, then by declaration,
 and the warnings, where `bib` has the entries of the BibTeX file `bibFile`. Every problem is
-reported, and then nothing is exported. A citation that gives a location which is none of
-`places`, of a work that has places, is a warning, or a problem when `requirePlaces` holds. -/
+reported, and then nothing is exported. A place none of whose works is an entry is a problem: no
+citation could use it. A citation that gives a location which is none of `places`, of a work that
+has places, is a warning, or a problem when `requirePlaces` holds. -/
 def annotations (c : Citations) (bib : Std.HashMap String BibEntry) (bibFile : System.FilePath)
     (page? : Option String) (places : Places) (requirePlaces : Bool) (repo commit : String) :
     Except String (Array String × Array String) := do
@@ -878,6 +902,13 @@ def annotations (c : Citations) (bib : Std.HashMap String BibEntry) (bibFile : S
   let mut warnings := #[]
   let located : Std.HashMap String (Array String) := places.fold (init := {}) fun located key _ =>
     located.insert key.1 ((located.getD key.1 #[]).push key.2)
+  -- the works of each place, by the file or line of the place
+  let works : Std.HashMap String (Array String) := places.fold (init := {}) fun works key place =>
+    works.insert place.source ((works.getD place.source #[]).push key.1)
+  for (source, keys) in works.toArray.qsort (·.1 < ·.1) do
+    unless keys.any bib.contains do
+      let keys := ", ".intercalate ((keys.qsort (· < ·)).toList.eraseDups.map (s!"`{·}`"))
+      errors := errors.push s!"{source} is a place of {keys}, and `{bibFile}` has no such entry"
   let mut lines := c.tags.map fun (module, tag) => tagLine repo commit module tag
   for b in c.bib do
     match bib[b.key]?.map (bibLine repo commit page? places · b) with
@@ -1006,8 +1037,11 @@ def main (args : List String) : IO UInt32 := do
     if a.bib.isSome && !hasBib then throw <| .userError s!"there is no BibTeX file `{bibFile}`"
     let entries ← if hasBib then readBib bibFile else pure #[]
     let bib : Std.HashMap String BibEntry := entries.foldl (fun bib e => bib.insert e.key e) {}
-    let placesDir := a.places.getD ("docs" / "literature-links" / "places")
+    let bibDir := (bibFile.parent.filter (!·.toString.isEmpty)).getD "."
+    let placesDir := a.places.getD (bibDir / "literature-links" / "places")
     let hasPlaces ← placesDir.isDir
+    if !hasPlaces && (← placesDir.pathExists) then
+      throw <| .userError s!"`{placesDir}` is not a folder of places: it is a file"
     if a.places.isSome && !hasPlaces then
       throw <| .userError s!"there is no folder of places `{placesDir}`"
     let outDir := (a.out.parent.filter (!·.toString.isEmpty)).getD "."

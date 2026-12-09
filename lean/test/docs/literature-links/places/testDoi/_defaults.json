@@ -1,3 +1,3 @@
 { "subject": { "type": "pdf", "uri": "https://example.com/copies/test-entry.pdf", "version": "v2",
                "sha256": "6c6a04b64488546e49f0ebb4c6310bb091487b5861b5b525985faec6e80c2e7f",
-               "citation": { "id": "testDoi", "type": "article-journal" }, "location": { "page": 1 } } }
+               "citation": { "id": "testDoi", "type": "article-journal" }, "location": { "page": 1, "rect": [0, 0, 1, 0.1] } } }
