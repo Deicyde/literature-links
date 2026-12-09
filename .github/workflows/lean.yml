@@ -25,7 +25,10 @@ jobs:
       - name: Check the annotations that the tests expect, and the places that they read
         run: |
           literature-links validate lean/test/expected.jsonl lean/test/downstream/expected.jsonl
-          literature-links scan lean/test/docs/literature-links/places
+          # as the exporter reads them: no defaults file above the folder of places applies
+          for docs in lean/test/docs lean/test/downstream/docs; do
+            literature-links scan --root "$docs/literature-links/places" "$docs/literature-links/places"
+          done
       # Not leanprover/lean-action, which needs a lake-manifest.json, and the package has none.
       - name: Install elan
         run: |

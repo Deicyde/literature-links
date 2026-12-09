@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A project that requires this package from git, as lean/README.md says, and exports its
-# citations: the project of lean/test/downstream.
+# citations: the project of lean/test/downstream, which has a place for one of the two locations
+# that it cites.
 # Usage: lean/test/downstream.sh [MATHLIB TOOLCHAIN]
 # MATHLIB is the revision of the project's Mathlib and TOOLCHAIN its Lean; by default they are
 # this package's. The package is this checkout at its HEAD, which Lake can fetch only from a clone
@@ -68,7 +69,10 @@ git -c user.name=test -c user.email=test@example.com commit -q -m "A project tha
 
 lake exe cache get
 lake build
-lake exe export_citations
+lake exe export_citations > export.log 2>&1 || { cat export.log; fail "the export stops"; }
+cat export.log
+grep -qF 'warning: `testDoi` has no place `Theorem 2.3`' export.log ||
+  fail "the export does not warn about the location that has no place"
 sed "s/0000000000000000000000000000000000000000/$(git rev-parse HEAD)/" expected.jsonl |
   cmp - citations.jsonl ||
   { echo "FAILED: the export is not expected.jsonl at the commit of HEAD"; cat citations.jsonl; exit 1; }

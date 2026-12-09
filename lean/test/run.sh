@@ -31,6 +31,9 @@ for module in Fixture FixtureBrackets FixtureMarkdown; do
   "$lean" -o "$tmp/$module.olean" $module.lean > "$tmp/log" 2>&1 && [ ! -s "$tmp/log" ] ||
     fail "$module.lean does not compile without a message"
 done
+# the functions that write a reference from another folder
+"$lean" References.lean > "$tmp/log" 2>&1 && [ ! -s "$tmp/log" ] ||
+  fail "a check of References.lean fails"
 
 # roles, brackets and tags, with a location only from `Author, *Title* (location)`, sorted; a
 # location that is a place of `docs/literature-links/places` is exported as the place
@@ -62,11 +65,11 @@ grep -q '^usage: ' "$tmp/log" || fail "the command does not print its usage"
 git init -q "$tmp/repo"
 git -C "$tmp/repo" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m test
 sed "s/$commit/$(git -C "$tmp/repo" rev-parse HEAD)/" expected.jsonl > "$tmp/expected.jsonl"
-# the export from `$tmp/repo`, with the arguments $@
+# the export from `$tmp/repo`, with the arguments $@; the folder of places is the one beside the
+# BibTeX file
 inRepo() {
   rm -f "$tmp/out.jsonl"
   (cd "$tmp/repo" && "$exe" --out "$tmp/out.jsonl" --bib "$root/lean/test/docs/references.bib" \
-    --places "$root/lean/test/docs/literature-links/places" \
     --bibliography $page "$@" Fixture FixtureBrackets > "$tmp/log" 2>&1)
 }
 for remote in git@example.com:fixture.git ssh://git@example.com:2222/fixture.git/ \
@@ -129,6 +132,8 @@ bibStops 'a field or `}` is expected in the entry `testDoi`' 's/^  volume .*/  v
 stops '`testDoi` has no place `Lemma 2`, cited in the docstring of `FixtureBrackets.otherForms`' \
   --bibliography $page --require-places Fixture FixtureBrackets
 stops "there is no folder of places \`$tmp/absent\`" --places "$tmp/absent" Fixture
+touch "$tmp/file"
+stops "\`$tmp/file\` is not a folder of places: it is a file" --places "$tmp/file" Fixture
 # without a place, a location is the `title` of the work, and there is nothing to warn about
 mkdir "$tmp/none"
 run --bibliography $page --places "$tmp/none" Fixture || fail "the export stops without places"
@@ -144,7 +149,7 @@ placesStop() {
   printf '%s\n' "$@" > "$tmp/places/work/$file"
   stops "$say" --bibliography $page --places "$tmp/places" Fixture
 }
-end='{"citation":{"id":"testDoi"},"title":"Lemma 8.16"}'
+end='{"type":"html","uri":"https://example.com/lemma","citation":{"id":"testDoi"},"title":"Lemma 8.16"}'
 file=$tmp/places/work/places.jsonl
 placesStop places.jsonl \
   "there are two places for \`Lemma 8.16\` of \`testDoi\`: line 1 of \`$file\` and line 3 of \`$file\`" \
@@ -157,6 +162,25 @@ placesStop untitled.json \
   '{"subject":[{"citation":{"id":"testDoi"}}],"object":[]}'
 placesStop cut.json 'cut.json` is not JSON' '{"subject":'
 placesStop list.json 'list.json` is not a JSON object' '[]'
+placesStop bare.json 'bare.json` has an end of its `subject` without a `type` or without a `uri`' \
+  '{"subject":[{"type":"html","citation":{"id":"testDoi"},"title":"Lemma 8.16"}],"object":[]}'
+# a place of a key that the BibTeX file lacks, here in another case, is one that no citation uses
+placesStop other.json \
+  'other.json` is a place of `testdoi`, and `docs/references.bib` has no such entry' \
+  "{\"subject\":[${end/testDoi/testdoi}],\"object\":[]}"
+# the folder is read as `literature-links scan` reads it: the defaults of a folder are no
+# symbolic link; a hidden folder is read, CR ends a line, and a symbolic link is skipped, which
+# would give each place here a second time
+rm -rf "$tmp/places"; mkdir -p "$tmp/places/work" "$tmp/places/.hidden"
+echo '{}' > "$tmp/defaults.json"; ln -s "$tmp/defaults.json" "$tmp/places/work/_defaults.json"
+stops '_defaults.json` is a symbolic link' --bibliography $page --places "$tmp/places" Fixture
+rm "$tmp/places/work/_defaults.json"
+printf '%s\r' "{\"subject\":[$end],\"object\":[]}" "{\"subject\":[${end/8.16/8.17}],\"object\":[]}" \
+  > "$tmp/places/.hidden/places.jsonl"
+ln -s .hidden "$tmp/places/linked"; ln -s ../.hidden/places.jsonl "$tmp/places/work/linked.jsonl"
+run --bibliography $page --places "$tmp/places" Fixture || fail "the export stops on a symbolic link"
+grep -qF '"uri":"https://example.com/lemma"' "$tmp/out.jsonl" ||
+  fail "a place of a hidden folder is not read"
 # a relative `uri` or `profile` of a place, or of the defaults of its folder, is rewritten to
 # resolve from the exported file
 rm -rf "$tmp/places"; mkdir -p "$tmp/places/a work" "$tmp/sub"

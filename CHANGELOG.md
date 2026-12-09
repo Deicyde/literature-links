@@ -7,11 +7,11 @@
   annotations: the bibliography citations in its docstrings and its
   cross-reference tags. The `lean` workflow runs it on Mathlib and checks the
   result.
-- `export_citations` reads a folder of places, `docs/literature-links/places`
-  or the one that `--places` names: unlinked annotations that say where the
-  cited locations are, such as the copy of the work that was read, its page
-  and a quote. A citation of a location that is a place is exported with the
-  subject of the place.
+- `export_citations` reads a folder of places, `literature-links/places`
+  beside the BibTeX file or the one that `--places` names: unlinked
+  annotations that say where the cited locations are, such as the copy of the
+  work that was read, its page and a quote. A citation of a location that is a
+  place is exported with the subject of the place.
 - The specification moved from `docs/companion.md` to `docs/spec.md`. The old
   path now only links to the new one.
 - A `latex` or `lean` location may give `bytes`, `[start, end]`, which selects
