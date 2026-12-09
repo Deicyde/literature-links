@@ -377,6 +377,10 @@
         "module": {
           "$ref": "#/$defs/text"
         },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
         "lines": {
           "$ref": "#/$defs/lines"
         },
@@ -408,6 +412,11 @@
             "required": [
               "bytes"
             ]
+          },
+          {
+            "required": [
+              "line"
+            ]
           }
         ]
       },
@@ -419,6 +428,16 @@
           "required": [
             "lines",
             "bytes"
+          ]
+        },
+        "if": {
+          "required": [
+            "line"
+          ]
+        },
+        "then": {
+          "required": [
+            "declaration"
           ]
         }
       }

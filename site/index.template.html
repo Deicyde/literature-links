@@ -291,6 +291,7 @@ footer { margin-top: 44px; color: var(--muted); font-size: 13px; }
     var needs = d['if'] && d.then ? { keys: d['if'].required || d['if'].anyOf.map(function (o) { return o.required[0]; }),
                                       what: d.then.required[0] } : null;
     var SELECTS = { lines: '; selects lines of its file, such as a proof step',
+                    line: ' and <code>declaration</code>; a hint: the line on which the declaration is named',
                     bytes: ' and the end\'s <code>version</code>; selects a byte range of its file, such as one hypothesis' };
     var item = function (k) {
       var r = refName(d.properties[k]), key = r === 'quote' || r === 'lines' || r === 'bytes' ? link(r, code(k)) : code(k);

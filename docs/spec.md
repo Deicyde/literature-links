@@ -336,7 +336,7 @@ U+2028–2029, U+202F, U+205F and U+3000.
 ### Lean
 
 `{ "declaration": "Subgroup.card_subgroup_dvd_card" }`, optionally with
-`module` and one of `lines` or `bytes`, or
+`module` and, with `module`, `line` and one of `lines` or `bytes`, or
 `{ "module": "Mathlib.GroupTheory.Coset.Card" }`, optionally with one of
 `lines` or `bytes`.
 
@@ -362,6 +362,18 @@ selects that module's source file in the project. Beside a declaration, it
 decides between the declarations that share that name; otherwise it is a hint
 for finding the source or the documentation page, and if the declaration is not
 in that module, the declaration wins.
+
+Beside a declaration and its `module`, `line` is the line of the module's file
+on which the declaration is named, counted as [lines](#lines) are. Like
+`module`, it is a hint: a reader without Lean can link to it, such as GitHub's
+`blob/<version>/<path>#L69`. At the version below, Lagrange's theorem is named
+on line 69:
+
+```json
+{ "type": "lean", "uri": "https://github.com/leanprover-community/mathlib4", "version": "v4.33.0",
+  "location": { "declaration": "Subgroup.card_subgroup_dvd_card",
+                "module": "Mathlib.GroupTheory.Coset.Card", "line": 69 } }
+```
 
 `lines` requires `module` and selects [lines](#lines) of the module's file.
 With a module alone, `lines` is how an end selects an item with no name. This

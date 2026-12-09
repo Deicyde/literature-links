@@ -12,6 +12,11 @@
   annotations that say where the cited locations are, such as the copy of the
   work that was read, its page and a quote. A citation of a location that is a
   place is exported with the subject of the place.
+- A `lean` location that gives `declaration` and `module` may give `line`,
+  the line of the module's file on which the declaration is named. Like
+  `module`, it is a hint for finding the source, such as a link to that line
+  at `version`. Each Lean end of an `export_citations` annotation that names a
+  declaration gives it.
 - The specification moved from `docs/companion.md` to `docs/spec.md`. The old
   path now only links to the new one.
 - A `latex` or `lean` location may give `bytes`, `[start, end]`, which selects
