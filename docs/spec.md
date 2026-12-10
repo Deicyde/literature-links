@@ -364,23 +364,30 @@ for finding the source or the documentation page, and if the declaration is not
 in that module, the declaration wins.
 
 `lines` requires `module` and selects [lines](#lines) of the module's file.
-With a module alone, `lines` is how an end selects an item with no name. This
-end selects the `example` that starts on line 12 of a module in the project
-that holds the annotations:
+With a module alone, `[start, end]` is how an end selects an item with no name.
+This end selects the `example` on lines 12 to 14 of a module in the project that
+holds the annotations:
 
 ```json
 { "type": "lean", "uri": "..", "version": "<40 hex digits>",
-  "location": { "module": "Notes.Groups", "lines": [12] } }
+  "location": { "module": "Notes.Groups", "lines": [12, 14] } }
 ```
 
-Beside a declaration, `lines` narrows it to the part on those lines, such as a
-proof step; an annotation that means the whole declaration leaves `lines` out.
-Lines not wholly inside the declaration, or in a module that does not hold
-it, are unresolved.
+Beside a declaration, `lines` as `[start, end]` narrows it to the part on those
+lines, such as a proof step. Lines not wholly inside the declaration, or in a
+module that does not hold it, are unresolved. `[n]` only says where to look,
+such as the line on which the declaration is named, so a reader without Lean
+can link to it. At the version below, Lagrange's theorem is named on line 69:
+
+```json
+{ "type": "lean", "uri": "https://github.com/leanprover-community/mathlib4", "version": "v4.33.0",
+  "location": { "declaration": "Subgroup.card_subgroup_dvd_card",
+                "module": "Mathlib.GroupTheory.Coset.Card", "lines": [69] } }
+```
 
 At the version below, `Subgroup.card_dvd_of_injective` proves its claim with a
-`calc` alone on line 81, so its first step starts on line 82. This annotation
-links the first step of a proof in the notes to that step:
+`calc` alone on line 81, so its first step is line 82. This annotation links
+the first step of a proof in the notes to that step:
 
 ```json
 {
@@ -389,17 +396,17 @@ links the first step of a proof in the notes to that step:
   "object": [ { "type": "lean", "uri": "https://github.com/leanprover-community/mathlib4",
                 "version": "v4.33.0",
                 "location": { "declaration": "Subgroup.card_dvd_of_injective",
-                              "module": "Mathlib.GroupTheory.Coset.Card", "lines": [82] } } ],
+                              "module": "Mathlib.GroupTheory.Coset.Card", "lines": [82, 82] } } ],
   "relation": "exactMatch",
   "kind": "proof_step"
 }
 ```
 
 `bytes` requires `module`, excludes `lines`, and selects a [byte range](#bytes)
-of the module's file. Like `lines`, beside a declaration it narrows it, and a
-range not wholly inside the declaration is unresolved. An end whose location
-gives `bytes` must give a `version`, and should give the full commit, since a
-tag can be moved. The offsets count the module's file as committed at
+of the module's file. Like `[start, end]`, beside a declaration it narrows it,
+and a range not wholly inside the declaration is unresolved. An end whose
+location gives `bytes` must give a `version`, and should give the full commit,
+since a tag can be moved. The offsets count the module's file as committed at
 `version`, not a checkout of it, whose bytes can differ: with Git's
 `core.autocrlf`, for example, a checkout ends its lines with CRLF where the
 commit has LF.
@@ -409,14 +416,10 @@ commit has LF.
 `lines` in a LaTeX or Lean location is `[start, end]` or `[n]`, positive
 integers with end at least start. `[start, end]` selects those lines,
 inclusive; a producer that knows a single line writes `[n, n]`. `[n]` selects
-the outermost item that starts on line n, and the consumer finds where it ends:
-in LaTeX, an environment whose `\begin` is there; in Lean, a declaration,
-`example`, `have`, `calc`, `calc` step or tactic. A tactic is one item of a
-tactic sequence, such as the body of a `by`, with everything nested in it, so a
-`·` block is one tactic. A `calc` whose first step shares its line is selected
-whole; to select that step alone, give its lines as `[start, end]`. Lines count
-from 1, and the bytes CRLF, CR and LF each end a line, so the count is the same
-whether the file is UTF-8, Latin-1 or another ASCII-compatible encoding.
+nothing: it says to look at line n, and the end is what the rest of its
+location selects, such as a declaration or the whole file. Lines count from 1,
+and the bytes CRLF, CR and LF each end a line, so the count is the same whether
+the file is UTF-8, Latin-1 or another ASCII-compatible encoding.
 
 ### Bytes
 
