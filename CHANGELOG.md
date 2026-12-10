@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- The `mathlib citations` workflow exports the citations of Mathlib master
-  every day with `lean/mathlib-citations.sh`, and commits them as
-  `citations.jsonl` to the branch `mathlib-citations` when they change.
+- The `mathlib citations` workflow exports the citations of Mathlib master,
+  with its Archive and Counterexamples, every day with
+  `lean/mathlib-citations.sh`, and commits them as `citations.jsonl` to the
+  branch `mathlib-citations` when they change.
 - The repository is a Lake package with `export_citations`, in `lean/`, which
   writes the citations of a Lean project that depends on Mathlib as
   annotations: the bibliography citations in its docstrings and its

@@ -85,11 +85,11 @@ the places of its work lack, and stops on it with `--require-places`.
 
 ## Mathlib's citations
 
-`mathlib-citations.sh` exports the citations of Mathlib master, or of the revision it is given, from
-a project that requires Mathlib and this package, as above. The `mathlib citations` workflow runs
-it every day and commits the result as `citations.jsonl` to the branch `mathlib-citations` when
-its annotations change. The commit of Mathlib that each Lean end gives is left out of that
-comparison, since it changes every day.
+`mathlib-citations.sh` exports the citations of Mathlib master, or of the revision it is given, in
+its libraries Mathlib, Archive and Counterexamples, from a project that requires Mathlib and this
+package, as above. The `mathlib citations` workflow runs it every day and commits the result as
+`citations.jsonl` to the branch `mathlib-citations` when its annotations change. The commit of
+Mathlib that each Lean end gives is left out of that comparison, since it changes every day.
 
 ## Tests
 
