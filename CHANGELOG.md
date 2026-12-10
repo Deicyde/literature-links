@@ -12,6 +12,14 @@
   annotations that say where the cited locations are, such as the copy of the
   work that was read, its page and a quote. A citation of a location that is a
   place is exported with the subject of the place.
+- `lines` as `[n]` selects nothing: it says to look at line n, and the end is
+  what the rest of its location selects, such as a declaration or the whole
+  file. Before, it selected the outermost item that starts on line n; to
+  select an item, give its lines as `[start, end]`. Annotations valid under 1.0 stay valid, but one
+  that gave `[n]` for an item now means the whole declaration, module or file.
+  `export_citations` gives `[n]` on each end that names a declaration, the
+  line on which the declaration is named, so a reader without Lean can link
+  to it.
 - The specification moved from `docs/companion.md` to `docs/spec.md`. The old
   path now only links to the new one.
 - A `latex` or `lean` location may give `bytes`, `[start, end]`, which selects

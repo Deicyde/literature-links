@@ -71,7 +71,9 @@ A citation is one of the following.
   of the database, with the tag under the database's short name in `identifiers`, the object is
   the declaration, and the tag's comment is the `note`.
 
-Every Lean end is pinned to `COMMIT` of the repository `URL`.
+Every Lean end is pinned to `COMMIT` of the repository `URL`. An end that names a declaration
+also gives, as the `lines` of its location, `[n]` for the line of the module's file on which the
+declaration is named, which says where to look, so that a reader without Lean can link to it.
 
 Brackets cite only when they hold a key of the BibTeX file, and the build only warns about a role
 whose `key` the file lacks. The export stops on such a role, writing nothing, and also on a cited
@@ -385,12 +387,19 @@ def BibEntry.otherIdentifiers (e : BibEntry) : List (String × Json) :=
 
 /-! ### The citations of the loaded modules -/
 
+/-- The line of its module's file on which the declaration `decl` is named, when `env` has it. -/
+def declLine? (env : Environment) (decl : Name) : Option Nat :=
+  (declRangeExt.find? (level := .exported) env decl <|>
+    declRangeExt.find? (level := .server) env decl).map (·.selectionRange.pos.line)
+
 /-- A citation of the entry `key` of the BibTeX file, in a docstring of the module `module`: the
-docstring of the declaration `decl?`, named as Lean prints it, or a module docstring. Its
-`location` is the one that its text gives, and is empty when the text gives none. -/
+docstring of the declaration `decl?`, named as Lean prints it and on the line `line?` of the
+module's file, or a module docstring. Its `location` is the one that its text gives, and is
+empty when the text gives none. -/
 structure BibCitation where
   module : String
   decl? : Option String
+  line? : Option Nat
   key : String
   location : String
   deriving BEq, Inhabited
@@ -557,11 +566,11 @@ def hasRoleText (doc : String) : Bool :=
   has doc && has (String.ofList (withoutCode doc.toList []))
 
 /-- What the loaded modules cite: the citations of entries of the BibTeX file, the
-cross-reference tags, each with its module, and the docstrings that have the text of a `{cite}`
-role and are not Verso docstrings. -/
+cross-reference tags, each with its module and the line on which its declaration is named, and
+the docstrings that have the text of a `{cite}` role and are not Verso docstrings. -/
 structure Citations where
   bib : Array BibCitation := #[]
-  tags : Array (String × Mathlib.CrossRef.Tag) := #[]
+  tags : Array (String × Option Nat × Mathlib.CrossRef.Tag) := #[]
   unread : Array String := #[]
 
 /-- The citations of the imported modules whose first name component is one of `roots`, in the
@@ -581,20 +590,23 @@ def citations (env : Environment) (roots : List Name) (bib : Std.HashMap String 
     for snippet in (getVersoModuleDoc? env module).getD #[] do
       for (key, text) in
           snippet.text.flatMap blockCites ++ snippet.sections.flatMap (partCites ·.2.2) do
-        found := found.push ⟨name, none, key, citedLocation text⟩
+        found := found.push ⟨name, none, none, key, citedLocation text⟩
     for (decl, doc) in versoDocStringExt.getModuleEntries (level := .server) env idx do
+      let line? := declLine? env decl
       for (key, text) in doc.text.flatMap blockCites ++ doc.subsections.flatMap partCites do
-        found := found.push ⟨name, some (privateToUserName decl).toString, key, citedLocation text⟩
+        found := found.push
+          ⟨name, some (privateToUserName decl).toString, line?, key, citedLocation text⟩
     -- other docstrings: the brackets
     for doc in (getModuleDoc? env module).getD #[] do
       if hasRoleText doc.doc then unread := unread.push s!"a module docstring of `{name}`"
       for (key, text) in bracketCites bib doc.doc do
-        found := found.push ⟨name, none, key, citedLocation text ['*', '_']⟩
+        found := found.push ⟨name, none, none, key, citedLocation text ['*', '_']⟩
     for (decl, doc) in docStringExt.getModuleEntries (level := .server) env idx do
+      let line? := declLine? env decl
       let decl := (privateToUserName decl).toString
       if hasRoleText doc then unread := unread.push s!"the docstring of `{decl}`"
       for (key, text) in bracketCites bib doc do
-        found := found.push ⟨name, some decl, key, citedLocation text ['*', '_']⟩
+        found := found.push ⟨name, some decl, line?, key, citedLocation text ['*', '_']⟩
     let mut kept : Array BibCitation := #[]
     for c in found do
       if c.location.isEmpty &&
@@ -603,7 +615,7 @@ def citations (env : Environment) (roots : List Name) (bib : Std.HashMap String 
       unless kept.contains c do kept := kept.push c
     cited := cited ++ kept
     for tag in PersistentEnvExtension.getModuleEntries Mathlib.CrossRef.tagExt env idx do
-      tags := tags.push (name, tag)
+      tags := tags.push (name, declLine? env tag.declName, tag)
   return { bib := cited, tags, unread }
 
 /-! ### Places -/
@@ -836,14 +848,18 @@ line. -/
 abbrev Line := String × String × String
 
 /-- The Lean end of an annotation: the declaration `decl?` of the module `module`, or all of the
-module, at `commit` of `repo`. -/
-def leanEnd (repo commit module : String) (decl? : Option String) : Json :=
+module, at `commit` of `repo`. A declaration named on the line `line?` of the module's file has
+`[line?]` as the `lines` of the location, which says where to look. -/
+def leanEnd (repo commit module : String) (decl? : Option String) (line? : Option Nat) : Json :=
   json% { type : "lean", uri : $(repo), version : $(commit),
-    location : $(Json.mkObj <| opt "declaration" decl? ++ [("module", toJson module)]) }
+    location : $(Json.mkObj <| opt "declaration" decl? ++ [("module", toJson module)] ++
+      opt "lines" ((if decl?.isSome then line? else none).map ([·]))) }
 
-/-- The annotation of the cross-reference tag `tag` of the module `module`. Its `title` is the
-text of the link that the tag adds to the docstring, and its `note` is the tag's comment. -/
-def tagLine (repo commit module : String) (tag : Mathlib.CrossRef.Tag) : Line :=
+/-- The annotation of the cross-reference tag `tag` of the module `module`, whose declaration is
+named on the line `line?`. Its `title` is the text of the link that the tag adds to the
+docstring, and its `note` is the tag's comment. -/
+def tagLine (repo commit module : String) (line? : Option Nat) (tag : Mathlib.CrossRef.Tag) :
+    Line :=
   let db := tag.database
   let decl := (privateToUserName tag.declName).toString
   let id := s!"{db.shortName}:{tag.tag}"
@@ -851,7 +867,7 @@ def tagLine (repo commit module : String) (tag : Mathlib.CrossRef.Tag) : Line :=
     title : $(s!"{db.label} {tag.tag}"),
     identifiers : $(Json.mkObj [(db.shortName, toJson tag.tag)]) }
   let annotation := json% { id : $(id), subject : [$(subject)],
-    object : [$(leanEnd repo commit module (some decl))] }
+    object : [$(leanEnd repo commit module (some decl) line?)] }
   (id, decl, (annotation.mergeObj <| Json.mkObj <|
     opt "note" (some tag.comment |>.filter (!·.isEmpty))).compress)
 
@@ -878,7 +894,7 @@ def bibLine (repo commit : String) (page? : Option String) (places : Places) (e 
   let id := if c.location.isEmpty then e.key else s!"{e.key}:{c.location}"
   if let some place := if c.location.isEmpty then none else places[(e.key, c.location)]? then
     let annotation := json% { id : $(id), subject : $(Json.arr (placedSubject e place)),
-      object : [$(leanEnd repo commit c.module c.decl?)] }
+      object : [$(leanEnd repo commit c.module c.decl? c.line?)] }
     return (id, c.decl?.getD c.module, (annotation.mergeObj (Json.mkObj place.kept)).compress)
   let some whereabouts := e.whereabouts page?
     | throw s!"the entry `{e.key}` has no `url`, `doi`, `zbl`, `mrnumber` or arXiv `eprint`, and \
@@ -887,7 +903,7 @@ def bibLine (repo commit : String) (page? : Option String) (places : Places) (e 
     opt "title" (some c.location |>.filter (!·.isEmpty)) ++
     if e.otherIdentifiers.isEmpty then [] else [("identifiers", Json.mkObj e.otherIdentifiers)]
   return (id, c.decl?.getD c.module, (json% { id : $(id), subject : [$(subject)],
-    object : [$(leanEnd repo commit c.module c.decl?)] }).compress)
+    object : [$(leanEnd repo commit c.module c.decl? c.line?)] }).compress)
 
 /-- The annotations of the citations `c`, one JSON line each, sorted by `id`, then by declaration,
 and the warnings, where `bib` has the entries of the BibTeX file `bibFile`. Every problem is
@@ -909,7 +925,7 @@ def annotations (c : Citations) (bib : Std.HashMap String BibEntry) (bibFile : S
     unless keys.any bib.contains do
       let keys := ", ".intercalate ((keys.qsort (· < ·)).toList.eraseDups.map (s!"`{·}`"))
       errors := errors.push s!"{source} is a place of {keys}, and `{bibFile}` has no such entry"
-  let mut lines := c.tags.map fun (module, tag) => tagLine repo commit module tag
+  let mut lines := c.tags.map fun (module, line?, tag) => tagLine repo commit module line? tag
   for b in c.bib do
     match bib[b.key]?.map (bibLine repo commit page? places · b) with
     | none => errors := errors.push s!"`{bibFile}` has no entry `{b.key}`, cited in {b.site}"

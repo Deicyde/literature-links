@@ -48,6 +48,14 @@ the project's BibTeX file when it is not `docs/references.bib`, and `--bibliogra
 address of the project's bibliography page, for entries that have no address of their own. The
 exporter builds with the project's Mathlib and Lean.
 
+A Lean end that names a declaration also gives [`lines`](../docs/spec.md#lines) `[n]`, where n is
+the line of the module's file on which the declaration is named. It says where to look, so a
+reader without Lean can link to it at the exported commit:
+
+```json
+"location": { "declaration": "Fixture.twice", "module": "Fixture", "lines": [32] }
+```
+
 ## Places
 
 A folder of places says where the cited locations are: the copy of the work that was read, its
