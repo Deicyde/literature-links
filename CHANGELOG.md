@@ -12,6 +12,8 @@
   annotations that say where the cited locations are, such as the copy of the
   work that was read, its page and a quote. A citation of a location that is a
   place is exported with the subject of the place.
+- `export_citations` does not read the docstring that `alias` copies from the
+  target, whose citations are the target's.
 - The specification moved from `docs/companion.md` to `docs/spec.md`. The old
   path now only links to the new one.
 - A `latex` or `lean` location may give `bytes`, `[start, end]`, which selects

@@ -3,6 +3,7 @@ Copyright (c) 2026 Jack McCarthy. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Jack McCarthy
 -/
+import Batteries.Tactic.Alias
 import Lake.CLI.Main
 import Lean.Data.Json.Elab
 import Lean.Data.Position
@@ -72,6 +73,9 @@ A citation is one of the following.
   the declaration, and the tag's comment is the `note`.
 
 Every Lean end is pinned to `COMMIT` of the repository `URL`.
+
+The docstring that `alias` gives an alias that has none, `**Alias** of` the target followed by the
+target's docstring, is not read: its citations are the target's. An alias's own docstring is read.
 
 Brackets cite only when they hold a key of the BibTeX file, and the build only warns about a role
 whose `key` the file lacks. The export stops on such a role, writing nothing, and also on a cited
@@ -556,6 +560,13 @@ def hasRoleText (doc : String) : Bool :=
   let has (doc : String) := 1 < (doc.splitOn "{cite \"").length
   has doc && has (String.ofList (withoutCode doc.toList []))
 
+/-- Whether `doc` is the docstring that `alias` gave the alias `decl`, which begins `**Alias** of`
+the target and goes on with the target's docstring. -/
+def isAliasDoc (env : Environment) (decl : Name) (doc : String) : Bool :=
+  match Batteries.Tactic.Alias.aliasExt.find? (level := .server) env decl with
+  | some info => doc.startsWith info.toString
+  | none => false
+
 /-- What the loaded modules cite: the citations of entries of the BibTeX file, the
 cross-reference tags, each with its module, and the docstrings that have the text of a `{cite}`
 role and are not Verso docstrings. -/
@@ -591,6 +602,7 @@ def citations (env : Environment) (roots : List Name) (bib : Std.HashMap String 
       for (key, text) in bracketCites bib doc.doc do
         found := found.push ⟨name, none, key, citedLocation text ['*', '_']⟩
     for (decl, doc) in docStringExt.getModuleEntries (level := .server) env idx do
+      if isAliasDoc env decl doc then continue
       let decl := (privateToUserName decl).toString
       if hasRoleText doc then unread := unread.push s!"the docstring of `{decl}`"
       for (key, text) in bracketCites bib doc do
